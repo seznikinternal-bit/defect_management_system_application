@@ -142,7 +142,7 @@ router.post('/', staffOnly, asyncHandler(async (req, res) => {
       ? `"${input.productName}" is a ${PRODUCT_TYPES[other].label} product. You can't create it under ${section}; use ${PRODUCT_TYPES[other].label} instead.`
       : `"${input.productName}" is not a ${section} product. Under ${section} you can only create reports for: ${PRODUCT_MODELS[input.productType].join(', ')}.`);
   }
-  input.productName = model;
+  // The full product name is kept (e.g. "CVC – Mustangg Motor"); the family is worked out from it.
 
   if (!input.allowDuplicate) {
     const open = (await store.findReportsByAwb(input.awb)).filter((r) => !COMPLETED_STATUSES.includes(r.HandlingStatus));

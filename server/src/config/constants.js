@@ -4,9 +4,24 @@ export const PRODUCT_TYPES = {
   vacuum: { key: 'vacuum', label: 'Vacuum Cleaners' },
 };
 
-// The products (CRM product names) each section handles. A report can only be created
-// under a section for one of its products.
-export const PRODUCT_MODELS = {
+// Product families each section handles. A CRM product belongs to a family when its name
+// CONTAINS the family's `match` word (any case), e.g. "Mustangg Motor", "CVC- Stark Battery
+// Only". Reports keep the full CRM product name; dashboards and filters group by family.
+export const PRODUCT_FAMILIES = {
+  printer: [{ name: 'DEV Printer', match: 'dev printer' }],
+  vacuum: [
+    { name: 'CVC – Mustangg', match: 'mustang' }, // also covers the "Mustangg" spelling
+    { name: 'CVC – Stark', match: 'stark' },
+  ],
+};
+
+// Family names per section (dashboard model dropdown, Reports filter, manual product choice).
+export const PRODUCT_MODELS = Object.fromEntries(
+  Object.entries(PRODUCT_FAMILIES).map(([type, families]) => [type, families.map((f) => f.name)]),
+);
+
+// Products offered in "Add customer to CRM". These must exist in the CRM Products list exactly.
+export const CRM_PRODUCTS = {
   printer: ['DEV Printer'],
   vacuum: ['CVC – Mustangg Full Product', 'CVC – Stark Full Product'],
 };
@@ -14,10 +29,17 @@ export const PRODUCT_MODELS = {
 // Compares names loosely: case, extra spaces and the kind of dash (– — -) don't matter.
 const modelKey = (name) => String(name || '').toLowerCase().replace(/[‐-―−-]/g, '-').replace(/\s*-\s*/g, ' - ').replace(/\s+/g, ' ').trim();
 
-// The official model name if `name` is one of the section's products, else null.
+// The family name if `name` belongs to one of the section's families, else null.
 export function matchModel(type, name) {
   const key = modelKey(name);
-  return (PRODUCT_MODELS[type] || []).find((m) => modelKey(m) === key) || null;
+  if (!key) return null;
+  return (PRODUCT_FAMILIES[type] || []).find((f) => key.includes(modelKey(f.match)))?.name || null;
+}
+
+// The exact CRM product name for "Add customer to CRM", or null if it isn't offered.
+export function crmProduct(name) {
+  const key = modelKey(name);
+  return Object.values(CRM_PRODUCTS).flat().find((p) => modelKey(p) === key) || null;
 }
 
 // Which section a product name belongs to, or null if it's in none.

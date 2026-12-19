@@ -41,10 +41,10 @@ export default function NewReport() {
       const res = await api.lookupAwb(value);
       setLookup(res);
       const models = appConfig?.productModels?.[type] || [];
-      // Product: the CRM product if it belongs to this section; without CRM data,
-      // preselect it when the section has only one product.
+      // Product: the full CRM product name if it belongs to this section; without CRM data,
+      // preselect the family when the section has only one.
       const productName = res.details
-        ? matchModel(appConfig?.productModels, type, res.details.productName) || ''
+        ? (matchModel(appConfig?.productFamilies, type, res.details.productName) ? res.details.productName.trim() : '')
         : models.length === 1 ? models[0] : '';
       setForm(res.details ? {
         customerName: res.details.customerName || '',
@@ -86,7 +86,7 @@ export default function NewReport() {
       setForm({
         customerName: res.details.customerName || '',
         customerPhone: res.details.customerPhone || '',
-        productName: matchModel(appConfig?.productModels, type, res.details.productName) || '',
+        productName: matchModel(appConfig?.productFamilies, type, res.details.productName) ? res.details.productName.trim() : '',
         serialNumber: res.details.serialNumber || '',
       });
       setError('');
@@ -133,11 +133,13 @@ export default function NewReport() {
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const openReports = lookup?.existingReports || [];
 
-  // Each section only takes its own products (Printers: DEV Printer, Vacuum: CVC models).
+  // Each section only takes its own product families (Printers: DEV Printer, Vacuum: Mustangg / Stark).
   const models = appConfig?.productModels?.[type] || [];
   const crmProduct = lookup?.details?.productName || '';
-  const wrongProduct = !!lookup?.details && !matchModel(appConfig?.productModels, type, crmProduct);
-  const otherSection = wrongProduct ? sectionOf(appConfig?.productModels, crmProduct) : null;
+  const wrongProduct = !!lookup?.details && !matchModel(appConfig?.productFamilies, type, crmProduct);
+  const otherSection = wrongProduct ? sectionOf(appConfig?.productFamilies, crmProduct) : null;
+  // The product dropdown: the families, plus the exact CRM product when it's a variant (e.g. "CVC – Mustangg Motor").
+  const productOptions = form.productName && !models.includes(form.productName) ? [form.productName, ...models] : models;
 
   return (
     <>
@@ -188,7 +190,7 @@ export default function NewReport() {
               <label>Product *
                 <select value={crmForm.productName} onChange={setCrm('productName')}>
                   <option value="">Select…</option>
-                  {(appConfig?.productModels?.[type] || []).map((m) => <option key={m}>{m}</option>)}
+                  {(appConfig?.crmProducts?.[type] || []).map((m) => <option key={m}>{m}</option>)}
                 </select>
                 {crmFields.productName && <span className="field-error">{crmFields.productName}</span>}</label>
             </div>
@@ -265,7 +267,7 @@ export default function NewReport() {
             <label>Product *
               <select value={form.productName} onChange={set('productName')}>
                 <option value="">Select…</option>
-                {models.map((m) => <option key={m}>{m}</option>)}
+                {productOptions.map((m) => <option key={m}>{m}</option>)}
               </select>
               {fieldErrors.productName && <span className="field-error">{fieldErrors.productName}</span>}</label>
           </div>

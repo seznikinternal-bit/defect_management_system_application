@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { AWB_PATTERN, matchModel, sectionOf } from '../config/constants.js';
+import { AWB_PATTERN, crmProduct } from '../config/constants.js';
 import { lookupAwb, addCustomer } from '../services/lookup.js';
 import { store } from '../services/store/index.js';
 import { asyncHandler, HttpError } from '../middleware/errors.js';
@@ -41,9 +41,9 @@ router.post('/customer', asyncHandler(async (req, res) => {
   if (!['agent', 'admin'].includes(req.user.role)) throw new HttpError(403, 'Only agents and admins can add a customer');
   const input = customerSchema.parse(req.body);
   // The product must be one this app knows (the same list the report form uses).
-  const section = sectionOf(input.productName);
-  if (!section) throw new HttpError(400, `"${input.productName}" is not a known product`);
-  input.productName = matchModel(section, input.productName);
+  const product = crmProduct(input.productName);
+  if (!product) throw new HttpError(400, `"${input.productName}" is not a known product`);
+  input.productName = product;
   try {
     res.status(201).json({ awb: input.awb, details: await addCustomer(input) });
   } catch (err) {
