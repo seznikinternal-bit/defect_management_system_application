@@ -23,24 +23,25 @@ export async function countCameras() {
 // - facing: 'environment' (back) or 'user' (front)
 // - exact: insist on that side (used when switching, so the browser doesn't hand back the same camera)
 // - deviceId: a specific camera (used on PCs with several webcams that report no side)
-export function videoConstraints({ facing, exact = false, deviceId } = {}) {
-  const base = { width: { ideal: 1280 }, height: { ideal: 720 } };
+// hd: ask for Full HD (the barcode scanner needs the extra detail; video recording doesn't).
+export function videoConstraints({ facing, exact = false, deviceId, hd = false } = {}) {
+  const base = hd ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
   if (deviceId) return { ...base, deviceId: { exact: deviceId } };
   return { ...base, facingMode: exact ? { exact: facing } : { ideal: facing } };
 }
 
 // Opens the camera on the requested side. If that side doesn't exist (e.g. a laptop asked
 // for a back camera), moves to the next camera in the device list instead.
-export async function openCameraStream({ facing, exact = false, audio = false, currentDeviceId } = {}) {
+export async function openCameraStream({ facing, exact = false, audio = false, currentDeviceId, hd = false } = {}) {
   try {
-    return await navigator.mediaDevices.getUserMedia({ video: videoConstraints({ facing, exact }), audio });
+    return await navigator.mediaDevices.getUserMedia({ video: videoConstraints({ facing, exact, hd }), audio });
   } catch (err) {
     if (!exact || !['OverconstrainedError', 'NotFoundError'].includes(err.name)) throw err;
     const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
     if (cams.length < 2) throw err;
     const idx = cams.findIndex((c) => c.deviceId === currentDeviceId);
     const next = cams[(idx + 1) % cams.length];
-    return navigator.mediaDevices.getUserMedia({ video: videoConstraints({ deviceId: next.deviceId }), audio });
+    return navigator.mediaDevices.getUserMedia({ video: videoConstraints({ deviceId: next.deviceId, hd }), audio });
   }
 }
 

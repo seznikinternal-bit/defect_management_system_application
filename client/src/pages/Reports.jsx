@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import ReportTable from '../components/ReportTable.jsx';
+import DeleteReportDialog from '../components/DeleteReportDialog.jsx';
 import { PRODUCT_LABELS } from '../utils/format.js';
 
 // All reports, filtered by the address (?today=1&status=Attended&productType=printer...).
@@ -10,11 +11,47 @@ import { PRODUCT_LABELS } from '../utils/format.js';
 
 const FILTER_KEYS = ['today', 'status', 'productType', 'model', 'issue', 'category'];
 
+// What happened in each place after a report was deleted. Anything that failed is shown so
+// the admin can finish it by hand.
+function DeletedNotice({ result, onClose }) {
+  const crm = result.crm || {};
+  const failed = crm.status === 'failed' || (result.videos || []).some((v) => v.status === 'failed');
+  return (
+    <div className={`alert ${failed ? 'warn' : 'success'}`}>
+      <strong>Report {result.reportId} (AWB {result.awb}) was deleted from the Sheet.</strong>
+      <ul className="small">
+        <li>
+          CRM: {crm.status === 'cleared' ? 'serial number, issue details and video links emptied.'
+            : crm.status === 'failed' ? `could not be cleaned: ${crm.reason}. Please empty the serial number, issue fields and video links by hand.`
+            : `not changed. ${crm.reason || ''}`}
+        </li>
+        {(result.videos || []).map((v) => (
+          <li key={v.label}>
+            {v.label}: {v.status === 'deleted' ? 'moved to the WorkDrive trash.'
+              : v.status === 'failed' ? `could not be deleted: ${v.reason}. Please delete it in WorkDrive by hand.`
+              : `kept in WorkDrive.${v.reason ? ` ${v.reason}` : ''}`}
+          </li>
+        ))}
+      </ul>
+      <div className="alert-actions"><button type="button" className="btn ghost small" onClick={onClose}>OK</button></div>
+    </div>
+  );
+}
+
 export default function Reports() {
-  const { appConfig } = useAuth();
+  const { appConfig, user, agentName } = useAuth();
+  const [toDelete, setToDelete] = useState(null); // report waiting for delete confirmation
   const [params, setParams] = useSearchParams();
   const [reports, setReports] = useState(null);
   const [error, setError] = useState('');
+  // Result of a report the admin just deleted (passed from the report page).
+  const location = useLocation();
+  const [deleted, setDeleted] = useState(location.state?.deleted || null);
+  // Show it once: a page refresh shouldn't bring the message back.
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (location.state?.deleted) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filters = Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k) || '']));
   const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
@@ -82,6 +119,20 @@ export default function Reports() {
         {active && <button className="btn ghost small" onClick={() => setParams({})}>Clear filters</button>}
       </div>
 
+      {deleted && <DeletedNotice result={deleted} onClose={() => setDeleted(null)} />}
+      {toDelete && (
+        <DeleteReportDialog
+          report={toDelete}
+          agent={toDelete.AssignedAgent ? agentName(toDelete.AssignedAgent) : ''}
+          onClose={() => setToDelete(null)}
+          onDeleted={(result) => {
+            setReports((rows) => (rows || []).filter((r) => r.ReportID !== result.reportId));
+            setToDelete(null);
+            setDeleted(result);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+      )}
       {error && <div className="alert error">{error}</div>}
       {!reports && !error && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '1.5rem 0', color: 'var(--muted)' }}>
@@ -90,7 +141,7 @@ export default function Reports() {
       )}
       {reports && (
         <>
-          <ReportTable reports={reports} showProduct />
+          <ReportTable reports={reports} showProduct onDelete={user?.role === 'admin' ? setToDelete : undefined} />
         </>
       )}
     </>

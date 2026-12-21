@@ -160,6 +160,31 @@ export const zohoSheetStore = {
       invalidate(tab);
     });
   },
+  // Deletes a report and every row linked to it. The Reports row goes last, so if a step
+  // fails the report still exists and the delete can simply be tried again.
+  // Returns { <tab>: rows deleted }.
+  async deleteReportData(reportId) {
+    return enqueue(async () => {
+      const deleted = {};
+      const tabs = [TABS.statusHistory, TABS.assignments, TABS.labelPrints, TABS.checkHistory, TABS.warehouseChecks, TABS.reports];
+      for (const tab of tabs) {
+        invalidate(tab);
+        let rows;
+        try {
+          rows = await readTab(tab);
+        } catch (err) {
+          if (tab === TABS.reports) throw err;
+          console.warn(`Skipping ${tab} while deleting ${reportId}:`, err.message); // e.g. the tab doesn't exist yet
+          continue;
+        }
+        const count = rows.filter((r) => r.ReportID === reportId).length;
+        if (count) await sheet.deleteRecords(tab, sheet.criteriaEquals('ReportID', reportId));
+        invalidate(tab);
+        deleted[tab] = count;
+      }
+      return deleted;
+    });
+  },
   // Creates the report's check row, or updates it if it exists.
   async saveWarehouseCheck(reportId, patch) {
     const tab = TABS.warehouseChecks;

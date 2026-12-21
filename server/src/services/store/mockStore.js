@@ -193,6 +193,21 @@ export const mockStore = {
       save(db);
     });
   },
+  // Deletes a report and every row linked to it. Returns { <tab>: rows deleted }.
+  async deleteReportData(reportId) {
+    return enqueue(() => {
+      const db = load();
+      const deleted = {};
+      for (const tab of [TABS.statusHistory, TABS.assignments, TABS.labelPrints, TABS.checkHistory, TABS.warehouseChecks, TABS.reports]) {
+        const rows = db[tab] || [];
+        const kept = rows.filter((r) => r.ReportID !== reportId);
+        deleted[tab] = rows.length - kept.length;
+        db[tab] = kept;
+      }
+      save(db);
+      return deleted;
+    });
+  },
   // Creates the report's check row, or updates it if it exists.
   async saveWarehouseCheck(reportId, patch) {
     return enqueue(() => {

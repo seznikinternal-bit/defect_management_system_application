@@ -91,7 +91,13 @@ export default function VideoCard({
   videoUploadedAt = report.VideoUploadedAt,
   title = `Video (up to ${MAX_SECONDS} seconds)`,
   embedded = false, // true: shown inside another card (no card of its own, smaller heading)
+  // Deferred mode (the agent's report page): no Upload button here. The page's Submit button
+  // uploads the waiting video by calling uploadRef.current(), and onPendingChange(true|false)
+  // tells the page whether a recorded/chosen video is waiting to be uploaded.
+  uploadRef,
+  onPendingChange,
 }) {
+  const deferred = Boolean(uploadRef);
   const { appConfig } = useAuth();
   // idle | ready (camera open, not recording) | recording | preview | uploading | processing
   const [mode, setMode] = useState('idle');
@@ -239,7 +245,10 @@ export default function VideoCard({
     openCamera();
   };
 
-  const upload = async () => {
+  // Uploads the waiting video. Returns the saved result; throws when it fails (the video stays
+  // in the preview so it can be tried again).
+  const runUpload = async () => {
+    if (!blobRef.current) return null;
     setError('');
     setProgress(0);
     setMode('uploading');
@@ -257,11 +266,19 @@ export default function VideoCard({
       setPreviewUrl('');
       blobRef.current = null;
       onUploaded(updated);
+      return updated;
     } catch (err) {
       setError(err.message);
       setMode('preview');
+      throw err;
     }
   };
+  const upload = () => runUpload().catch(() => {}); // the Upload button shows the error itself
+  if (uploadRef) uploadRef.current = runUpload;
+
+  // A recorded/chosen video that isn't uploaded yet.
+  const pending = Boolean(previewUrl) && ['preview', 'uploading', 'processing'].includes(mode);
+  useEffect(() => { onPendingChange?.(pending); }, [pending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const remaining = MAX_SECONDS - seconds;
   const live = mode === 'ready' || mode === 'recording';
@@ -306,6 +323,9 @@ export default function VideoCard({
         </div>
       )}
 
+      {deferred && mode === 'preview' && !error && (
+        <p className="small muted">Video ready. It will be uploaded when you press <strong>Submit report</strong>.</p>
+      )}
       {mode === 'uploading' && <p className="small">Uploading… {progress}%</p>}
       {mode === 'processing' && <p className="small">Converting to MP4 and saving to WorkDrive… this can take up to a minute.</p>}
       {message && <div className={`alert ${mode === 'idle' ? 'success' : 'warn'}`}>{message}</div>}
@@ -330,7 +350,7 @@ export default function VideoCard({
         {mode === 'preview' && (
           <>
             <button className="btn ghost" onClick={retake}>Record again</button>
-            <button className="btn primary" onClick={upload}>Upload to WorkDrive</button>
+            {!deferred && <button className="btn primary" onClick={upload}>Upload to WorkDrive</button>}
           </>
         )}
       </div>

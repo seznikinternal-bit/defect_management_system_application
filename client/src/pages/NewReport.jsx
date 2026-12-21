@@ -78,23 +78,44 @@ export default function NewReport() {
     setCrmBusy(true);
     setCrmError('');
     setCrmFields({});
+    let res;
     try {
-      const res = await api.addCrmCustomer(crmForm);
-      // Use the saved details straight away (the CRM search can take a moment to show a new record).
-      setAwb(res.awb);
-      setLookup({ awb: res.awb, details: res.details, existingReports: [] });
-      setForm({
-        customerName: res.details.customerName || '',
-        customerPhone: res.details.customerPhone || '',
-        productName: matchModel(appConfig?.productFamilies, type, res.details.productName) ? res.details.productName.trim() : '',
-        serialNumber: res.details.serialNumber || '',
-      });
-      setError('');
-      setAddOpen(false);
-      setCrmForm({ awb: '', customerName: '', customerPhone: '', serialNumber: '', productName: '' });
+      res = await api.addCrmCustomer(crmForm);
     } catch (err) {
       setCrmFields(err.body?.fields || {});
       setCrmError(err instanceof ApiError && err.status === 409 ? `${err.message}. Search for it above instead.` : err.message);
+      setCrmBusy(false);
+      return;
+    }
+
+    // Fill the report form with the saved details first (the CRM search can take a moment to
+    // show a new record). If creating the report below fails, the agent just clicks Create report.
+    const details = {
+      customerName: res.details.customerName || '',
+      customerPhone: res.details.customerPhone || '',
+      productName: matchModel(appConfig?.productFamilies, type, res.details.productName) ? res.details.productName.trim() : '',
+      serialNumber: res.details.serialNumber || '',
+    };
+    setAwb(res.awb);
+    setLookup({ awb: res.awb, details: res.details, existingReports: [] });
+    setForm(details);
+    setError('');
+    setDuplicateId('');
+    setAddOpen(false);
+    setCrmForm({ awb: '', customerName: '', customerPhone: '', serialNumber: '', productName: '' });
+
+    // Then create the report for this customer straight away.
+    try {
+      const report = await api.createReport({ productType: type, awb: res.awb, ...details, detailsSource: 'crm', allowDuplicate: false });
+      navigate(`/reports/${report.ReportID}`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setDuplicateId(err.body.existingReportId);
+        setError(err.message);
+      } else {
+        setFieldErrors(err.body?.fields || {});
+        setError(`Customer saved in the CRM, but the report wasn't created: ${err.message}. Check the details below and click Create report.`);
+      }
     } finally {
       setCrmBusy(false);
     }
@@ -171,7 +192,7 @@ export default function NewReport() {
         <div className="unfinished-head">
           <div>
             <h2>Customer not in the CRM?</h2>
-            <p className="muted small">Add the customer to the CRM first, then create the report.</p>
+            <p className="muted small">Add the customer to the CRM; the report is created for them straight away.</p>
           </div>
           <button type="button" className="btn ghost small" aria-expanded={addOpen} onClick={toggleAdd}>
             {addOpen ? 'Hide' : 'Add customer'}
@@ -197,7 +218,7 @@ export default function NewReport() {
             {crmError && <div className="alert error">{crmError}</div>}
             <div className="actions">
               <button className="btn primary" disabled={crmBusy || !crmForm.awb.trim() || !crmForm.customerName.trim() || !crmForm.productName}>
-                {crmBusy ? 'Saving to CRM…' : 'Save to CRM'}
+                {crmBusy ? 'Saving and creating report…' : 'Save to CRM & create report'}
               </button>
             </div>
           </form>

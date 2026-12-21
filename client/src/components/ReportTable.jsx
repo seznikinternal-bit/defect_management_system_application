@@ -43,6 +43,21 @@ function TypePill({ type }) {
   );
 }
 
+// Admin-only delete button. stopPropagation: the row/card itself opens the report.
+function DeleteButton({ r, onDelete }) {
+  return (
+    <button
+      type="button"
+      className="row-delete"
+      title={`Delete report ${r.ReportID}`}
+      aria-label={`Delete report for AWB ${r.AWB}`}
+      onClick={(e) => { e.stopPropagation(); onDelete(r); }}
+    >
+      🗑
+    </button>
+  );
+}
+
 const EmptyState = () => (
   <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--muted)' }}>
     <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>📋</div>
@@ -52,7 +67,7 @@ const EmptyState = () => (
 );
 
 /* ── Desktop table ── */
-function DesktopTable({ reports, showProduct, agentName, navigate }) {
+function DesktopTable({ reports, showProduct, agentName, navigate, onDelete }) {
   return (
     <div className="table-wrap">
       <table>
@@ -65,6 +80,7 @@ function DesktopTable({ reports, showProduct, agentName, navigate }) {
             <th style={{ minWidth: 130 }}>Issue</th>
             <th style={{ minWidth: 130 }}>Status</th>
             <th style={{ minWidth: 130 }}>Agent</th>
+            {onDelete && <th style={{ width: 48 }}><span className="sr-only">Delete</span></th>}
           </tr>
         </thead>
         <tbody>
@@ -81,6 +97,7 @@ function DesktopTable({ reports, showProduct, agentName, navigate }) {
               <td><IssueCellContent r={r} /></td>
               <td><StatusBadge status={r.HandlingStatus} /></td>
               <td><AgentCell name={agentName(r.AssignedAgent)} /></td>
+              {onDelete && <td><DeleteButton r={r} onDelete={onDelete} /></td>}
             </tr>
           ))}
         </tbody>
@@ -90,7 +107,7 @@ function DesktopTable({ reports, showProduct, agentName, navigate }) {
 }
 
 /* ── Tablet: touch-friendly cards ── */
-function TabletCards({ reports, showProduct, agentName, navigate }) {
+function TabletCards({ reports, showProduct, agentName, navigate, onDelete }) {
   return (
     <div className="tablet-cards">
       {reports.map((r) => (
@@ -114,6 +131,7 @@ function TabletCards({ reports, showProduct, agentName, navigate }) {
           <div className="tc-actions">
             <button className="btn ghost small" onClick={() => navigate(`/reports/${r.ReportID}`)}>View details</button>
             <button className="btn ghost small" onClick={() => navigate(`/reports/${r.ReportID}#issue`)}>Edit report</button>
+            {onDelete && <DeleteButton r={r} onDelete={onDelete} />}
             <span className="tc-agent"><AgentCell name={agentName(r.AssignedAgent)} wrap /></span>
           </div>
         </article>
@@ -122,7 +140,7 @@ function TabletCards({ reports, showProduct, agentName, navigate }) {
   );
 }
 /* ── Mobile card list ── */
-function MobileCards({ reports, showProduct, agentName, navigate }) {
+function MobileCards({ reports, showProduct, agentName, navigate, onDelete }) {
   return (
     <div className="report-cards">
       {reports.map((r) => (
@@ -154,6 +172,7 @@ function MobileCards({ reports, showProduct, agentName, navigate }) {
             <span style={{ color: 'var(--muted)', fontSize: '0.78rem', marginLeft: 'auto' }}>
               {formatDateTime(r.CreatedAt)}
             </span>
+            {onDelete && <DeleteButton r={r} onDelete={onDelete} />}
           </div>
           {agentName(r.AssignedAgent) && agentName(r.AssignedAgent) !== '—' && (
             <div style={{ marginTop: '0.4rem' }}>
@@ -167,13 +186,14 @@ function MobileCards({ reports, showProduct, agentName, navigate }) {
 }
 
 /* ── Responsive wrapper — picks the right layout via CSS classes ── */
-export default function ReportTable({ reports, showProduct = false }) {
+// onDelete(report): when given (admins only), each row/card gets a delete button.
+export default function ReportTable({ reports, showProduct = false, onDelete }) {
   const { agentName } = useAuth();
   const navigate = useNavigate();
 
   if (!reports.length) return <EmptyState />;
 
-  const props = { reports, showProduct, agentName, navigate };
+  const props = { reports, showProduct, agentName, navigate, onDelete };
   return (
     <>
       <div className="report-table-desktop"><DesktopTable {...props} /></div>

@@ -18,6 +18,18 @@ export async function createFolder(name, parentId = config.zoho.workdriveFolderI
   return res.data?.data?.id;
 }
 
+// Moves a file to the WorkDrive trash (status 51). It can still be restored from the
+// trash in WorkDrive for a while; it is not erased straight away.
+export async function trashFile(resourceId) {
+  await zohoRequest({
+    method: 'PATCH',
+    url: `${wdBase()}/files/${encodeURIComponent(resourceId)}`,
+    headers: JSON_API,
+    data: { data: { attributes: { status: '51' }, type: 'files' } },
+  });
+  return true;
+}
+
 // Uploads a buffer and returns the new file's resource id.
 export async function uploadFile({ buffer, filename, parentId = config.zoho.workdriveFolderId, contentType }) {
   if (!parentId) throw new Error('ZOHO_WORKDRIVE_FOLDER_ID is not set');

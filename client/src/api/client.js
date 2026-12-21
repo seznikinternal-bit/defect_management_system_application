@@ -44,6 +44,8 @@ export const api = {
   listReports: (params = {}) => request('GET', `/reports?${new URLSearchParams(params)}`),
   getReport: (id) => request('GET', `/reports/${encodeURIComponent(id)}`),
   createReport: (data) => request('POST', '/reports', data),
+  setSerialNumber: (id, serialNumber) => request('PATCH', `/reports/${encodeURIComponent(id)}/serial`, { serialNumber }),
+  deleteReport: (id, deleteVideos) => request('DELETE', `/reports/${encodeURIComponent(id)}?deleteVideos=${deleteVideos ? '1' : '0'}`),
   setStatus: (id, status, notes) => request('PATCH', `/reports/${encodeURIComponent(id)}/status`, { status, notes }),
   saveIssue: (id, data) => request('PUT', `/reports/${encodeURIComponent(id)}/issue`, data),
   assign: (id, agentId) => request('PATCH', `/reports/${encodeURIComponent(id)}/assign`, { agentId }),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -14,65 +14,43 @@ import { missingSteps } from '../utils/progress.js';
 
 const WAREHOUSE = 'Sent to Warehouse';
 
-// Mirrors issueReportComplete() on the server.
-function issueReportComplete(r) {
-  if (r.IssueFound === 'No') return true;
-  return r.IssueFound === 'Yes' && Boolean((r.IssueCategory || '').trim()) && (r.IssueDescription || '').trim().length >= 5;
+// The issue report as saved on the report, in the form's shape.
+const issueFromReport = (r) => ({
+  reportId: r.ReportID,
+  issueFound: r.IssueFound || '',
+  category: r.IssueCategory || '',
+  description: r.IssueDescription || '',
+});
+
+// What's still missing in the issue form (empty object = complete).
+function issueErrors({ issueFound, category, description }) {
+  const errors = {};
+  if (!issueFound) errors.issueFound = 'Choose Yes or No';
+  if (issueFound === 'Yes' && !category) errors.issueCategory = 'Select an issue category';
+  if (issueFound === 'Yes' && description.trim().length < 5) errors.issueDescription = 'Describe the issue (at least 5 characters)';
+  return errors;
 }
 
-function IssueForm({ report, categories, onSaved, onDirtyChange }) {
-  const [issueFound, setIssueFound] = useState(report.IssueFound || '');
-  const [category, setCategory] = useState(report.IssueCategory || '');
-  const [description, setDescription] = useState(report.IssueDescription || '');
-  const [errors, setErrors] = useState({});
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const dirty = issueFound !== (report.IssueFound || '')
-    || (issueFound === 'Yes' && category !== (report.IssueCategory || ''))
-    || description.trim() !== (report.IssueDescription || '').trim();
-  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
-
-  const save = async (e) => {
-    e.preventDefault();
-    const local = {};
-    if (!issueFound) local.issueFound = 'Choose Yes or No';
-    if (issueFound === 'Yes' && !category) local.issueCategory = 'Select an issue category';
-    if (issueFound === 'Yes' && description.trim().length < 5) local.issueDescription = 'Describe the issue (at least 5 characters)';
-    setErrors(local);
-    setMessage('');
-    if (Object.keys(local).length) return;
-
-    setBusy(true);
-    try {
-      const updated = await api.saveIssue(report.ReportID, { issueFound, issueCategory: category, issueDescription: description });
-      setMessage('Issue details saved.');
-      onSaved(updated);
-    } catch (err) {
-      setErrors(err.body?.fields || {});
-      setMessage(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+// The issue report fields. Nothing is saved here: the page's Submit button saves them.
+function IssueFields({ value, onChange, categories, errors, disabled }) {
+  const set = (key) => (v) => onChange({ ...value, [key]: v });
   return (
-    <form id="issue" className="card" onSubmit={save}>
+    <section id="issue" className="card">
       <h2>Issue report</h2>
-      <fieldset className="radio-row">
+      <fieldset className="radio-row" disabled={disabled}>
         <legend>Issue found? *</legend>
         {['Yes', 'No'].map((v) => (
           <label key={v} className="check">
-            <input type="radio" name="issueFound" value={v} checked={issueFound === v} onChange={() => setIssueFound(v)} /> {v}
+            <input type="radio" name="issueFound" value={v} checked={value.issueFound === v} onChange={() => set('issueFound')(v)} /> {v}
           </label>
         ))}
         {errors.issueFound && <span className="field-error">{errors.issueFound}</span>}
       </fieldset>
 
-      {issueFound === 'Yes' && (
+      {value.issueFound === 'Yes' && (
         <label>
           Issue category *
-          <select value={category} onChange={(e) => setCategory(e.target.value)}>
+          <select value={value.category} onChange={(e) => set('category')(e.target.value)} disabled={disabled}>
             <option value="">Select…</option>
             {categories.map((c) => <option key={c}>{c}</option>)}
           </select>
@@ -81,18 +59,152 @@ function IssueForm({ report, categories, onSaved, onDirtyChange }) {
       )}
 
       <label>
-        Description {issueFound === 'Yes' ? '*' : '(optional)'}
-        <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
+        Description {value.issueFound === 'Yes' ? '*' : '(optional)'}
+        <textarea rows={4} value={value.description} onChange={(e) => set('description')(e.target.value)} disabled={disabled} />
         {errors.issueDescription && <span className="field-error">{errors.issueDescription}</span>}
       </label>
-
-      {message && <div className={`alert ${Object.keys(errors).length ? 'error' : 'success'}`}>{message}</div>}
-      <div className="actions">
-        <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save issue details'}</button>
-      </div>
-    </form>
+    </section>
   );
 }
+
+// Submit needs Attended. A report already at the warehouse can still be corrected and
+// re-submitted (its status then stays Sent to Warehouse).
+const SUBMIT_STATUSES = ['Attended', WAREHOUSE];
+
+// One "Report actions" bar with both steps:
+// - Submit report saves issue report, then video, then status. Enabled only when all three are
+//   done; only what changed is saved, so Retry continues where it stopped.
+// - Send to Warehouse is the hand-over after that: issue report, video and Attended must all be
+//   SAVED (the server checks the same). Optional note, then a confirm click.
+function ReportActions({ report, history, checks, changes, step, error, done, unsaved, onSubmit, onSent }) {
+  const [note, setNote] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+
+  const atWarehouse = report.HandlingStatus === WAREHOUSE;
+  const sent = atWarehouse && [...history].reverse().find((h) => h.ToStatus === WAREHOUSE);
+  const canSubmit = checks.every((c) => c.ok) && changes && !step;
+  const missingSaved = [
+    Object.keys(issueErrors(issueFromReport(report))).length && 'issue report',
+    !report.VideoURL && 'video',
+    report.HandlingStatus !== 'Attended' && 'status Attended',
+  ].filter(Boolean);
+  const canSend = !atWarehouse && !missingSaved.length && !unsaved;
+
+  const send = async () => {
+    setSending(true);
+    setSendError('');
+    try {
+      await api.setStatus(report.ReportID, WAREHOUSE, note.trim());
+      setNote('');
+      setConfirming(false);
+      await onSent();
+    } catch (err) {
+      setSendError(err.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // One line under the title saying what's needed next.
+  const pending = checks.filter((c) => !c.ok).map((c) => c.label.toLowerCase());
+  let hint = 'Complete the inspection details and submit report, or dispatch to warehouse.';
+  if (atWarehouse) hint = `🚚 Sent to the warehouse${sent ? ` on ${formatDateTime(sent.ChangedAt)}` : ''}.`;
+  else if (pending.length) hint = `To submit, still needed: ${pending.join(', ')}.`;
+  else if (changes) hint = 'Ready to submit. Send to Warehouse unlocks after that.';
+  else if (canSend) hint = 'Report is saved. Send it to the warehouse when it leaves your desk.';
+
+  return (
+    <section className="card report-actions">
+      <div className="report-actions-row">
+        <div className="report-actions-text">
+          <h2>Report actions</h2>
+          <p className="muted small">{hint}</p>
+        </div>
+        <div className="report-actions-buttons">
+          <button type="button" className="btn primary" disabled={!canSubmit} onClick={onSubmit}>
+            {step ? 'Submitting…' : error ? '↻ Retry' : done && !changes ? '✔ Saved' : '✔ Submit report'}
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={!canSend || confirming}
+            title={canSend ? undefined : atWarehouse ? 'Already at the warehouse' : 'Submit the report first'}
+            onClick={() => setConfirming(true)}
+          >
+            🚚 Send to Warehouse
+          </button>
+        </div>
+      </div>
+      {confirming && canSend && (
+        <div className="report-actions-confirm">
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Note for the warehouse (optional)" disabled={sending} />
+          <button type="button" className="btn ghost" disabled={sending} onClick={() => setConfirming(false)}>Cancel</button>
+          <button type="button" className="btn primary" disabled={sending} onClick={send}>{sending ? 'Sending…' : 'Yes, send to warehouse'}</button>
+        </div>
+      )}
+      {step && <div className="alert info">{step}</div>}
+      {error && <div className="alert error">Not finished: {error}. What was already saved stays saved; press Retry to finish the rest.</div>}
+      {sendError && <div className="alert error">{sendError}</div>}
+      {done && !changes && !step && !atWarehouse && <div className="alert success">Report submitted ✅</div>}
+    </section>
+  );
+}
+
+// Shows the serial number with an Edit button. Saving updates the report and overwrites the
+// serial number in the CRM.
+function SerialNumberField({ report, canEdit, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(report.SerialNumber || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState(null); // { tone, text }
+
+  const start = () => {
+    setValue(report.SerialNumber || '');
+    setError('');
+    setNote(null);
+    setEditing(true);
+  };
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.setSerialNumber(report.ReportID, value);
+      onSaved(res.report);
+      setEditing(false);
+      const crm = res.crm || {};
+      if (crm.status === 'failed') setNote({ tone: 'warn', text: `Saved on the report, but the CRM could not be updated: ${crm.reason}` });
+      else if (crm.status === 'skipped') setNote({ tone: 'muted', text: `Saved on the report. ${crm.reason || ''}` });
+      else if (crm.status === 'saved') setNote({ tone: 'ok', text: 'Saved on the report and in the CRM.' });
+    } catch (err) {
+      setError(err.body?.fields?.serialNumber || err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <form className="inline-form" onSubmit={save}>
+        <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus maxLength={100} placeholder="Serial number" />
+        <button className="btn primary small" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+        <button type="button" className="btn ghost small" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
+        {error && <div className="field-error">{error}</div>}
+      </form>
+    );
+  }
+  return (
+    <>
+      {report.SerialNumber || '—'}{' '}
+      {canEdit && <button type="button" className="link-btn small" onClick={start}>{report.SerialNumber ? 'Edit' : 'Add'}</button>}
+      {note && <div className={`small ${note.tone === 'warn' ? 'field-error' : 'muted'}`}>{note.text}</div>}
+    </>
+  );
+}
+
 
 export default function ReportDetail() {
   const { id } = useParams();
@@ -100,9 +212,22 @@ export default function ReportDetail() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notes, setNotes] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [issueDirty, setIssueDirty] = useState(false);
   const { hash } = useLocation();
+  // Unsaved work, saved together by Submit report.
+  const [issue, setIssue] = useState(null); // issue form values (see issueFromReport)
+  const [selectedStatus, setSelectedStatus] = useState(''); // '' = keep the saved status
+  const [videoPending, setVideoPending] = useState(false); // a recorded video waits for upload
+  const uploadRef = useRef(null);
+  const [submitStep, setSubmitStep] = useState(''); // what Submit is doing right now
+  const [submitError, setSubmitError] = useState('');
+  const [submitDone, setSubmitDone] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
+
+  // Fill the issue form from the report when it opens (not on later reloads, which would wipe
+  // what the agent is typing).
+  useEffect(() => {
+    if (data?.report && issue?.reportId !== data.report.ReportID) setIssue(issueFromReport(data.report));
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load =() => api.getReport(id).then(setData).catch((e) => setError(e.message));
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -119,24 +244,53 @@ export default function ReportDetail() {
   const { report, history } = data;
   const check = data.warehouseCheck;
 
-  // Sent to Warehouse needs a complete, saved issue report and a video (the server checks this too).
-  const warehouseMissing = [
-    (issueDirty || !issueReportComplete(report)) && 'Issue report',
-    !report.VideoURL && 'Video',
-  ].filter(Boolean);
-  const blocked = (s) => s === WAREHOUSE && warehouseMissing.length > 0;
+  // ---- Submit report: issue report + video + status, saved in that order (the server needs the
+  // issue report and video before Sent to Warehouse). Only what changed is saved.
+  const form = issue && issue.reportId === report.ReportID ? issue : issueFromReport(report);
+  const formErrors = issueErrors(form);
+  const issueDirty = form.issueFound !== (report.IssueFound || '')
+    || (form.issueFound === 'Yes' && form.category !== (report.IssueCategory || ''))
+    || form.description.trim() !== (report.IssueDescription || '').trim();
+  const targetStatus = selectedStatus || report.HandlingStatus;
+  const statusChanged = targetStatus !== report.HandlingStatus;
+  const changes = issueDirty || videoPending || statusChanged;
+  const submitting = Boolean(submitStep);
+  const checks = [
+    { label: 'Issue report', ok: !Object.keys(formErrors).length, hint: 'choose Yes/No (and category + description for Yes)' },
+    { label: 'Video', ok: Boolean(report.VideoURL) || videoPending, hint: 'record or choose a video' },
+    { label: 'Status: Attended', ok: SUBMIT_STATUSES.includes(targetStatus), hint: 'pick Attended above' },
+  ];
 
-  const changeStatus = async (status) => {
-    setBusy(true);
-    setError('');
+  const submit = async () => {
+    setShowErrors(true);
+    if (!checks.every((c) => c.ok) || !changes) return;
+    setSubmitError('');
+    setSubmitDone(false);
     try {
-      await api.setStatus(report.ReportID, status, notes);
-      setNotes('');
+      if (issueDirty) {
+        setSubmitStep('Saving the issue report…');
+        const updated = await api.saveIssue(report.ReportID, {
+          issueFound: form.issueFound, issueCategory: form.category, issueDescription: form.description,
+        });
+        setData((d) => ({ ...d, report: updated }));
+      }
+      if (videoPending && uploadRef.current) {
+        setSubmitStep('Uploading the video to WorkDrive… this can take up to a minute.');
+        await uploadRef.current(); // the video card shows the progress and updates the report
+      }
+      if (statusChanged) {
+        setSubmitStep(`Setting the status to ${targetStatus}…`);
+        await api.setStatus(report.ReportID, targetStatus, notes);
+        setNotes('');
+        setSelectedStatus('');
+      }
       await load();
+      setShowErrors(false);
+      setSubmitDone(true);
     } catch (err) {
-      setError(err.message);
+      setSubmitError(err.message);
     } finally {
-      setBusy(false);
+      setSubmitStep('');
     }
   };
 
@@ -163,7 +317,14 @@ export default function ReportDetail() {
             <dt>AWB</dt><dd>{report.AWB}</dd>
             <dt>Customer</dt><dd>{report.CustomerName}</dd>
             <dt>Customer number</dt><dd>{report.CustomerPhone || '—'}</dd>
-            <dt>Serial number</dt><dd>{report.SerialNumber || '—'}</dd>
+            <dt>Serial number</dt>
+            <dd>
+              <SerialNumberField
+                report={report}
+                canEdit={user.role === 'admin' || report.AssignedAgent === user.id || report.CreatedBy === user.id}
+                onSaved={(updated) => setData((d) => ({ ...d, report: updated }))}
+              />
+            </dd>
             <dt>Product</dt><dd>{report.ProductName}</dd>
             <dt>Details from</dt><dd>{report.DetailsSource === 'crm' ? 'Zoho CRM' : 'Manual entry'}</dd>
             <dt>Created</dt><dd>{formatDateTime(report.CreatedAt)} by {agentName(report.CreatedBy)}</dd>
@@ -172,25 +333,27 @@ export default function ReportDetail() {
 
         <section className="card">
           <h2>Product inspection</h2>
-          <p className="muted small">Set the handling status. Every change is recorded below.</p>
+          <p className="muted small">Pick the handling status. It's saved when you press Submit report. Every change is recorded below.</p>
           <div className="status-buttons">
-            {appConfig?.statuses.map((s) => (
+            {/* Sent to Warehouse has its own step below (after Submit report). */}
+            {appConfig?.statuses.filter((s) => s !== WAREHOUSE).map((s) => (
               <button
                 key={s}
-                className={`btn ${report.HandlingStatus === s ? 'primary' : 'ghost'}`}
-                disabled={busy || report.HandlingStatus === s || blocked(s)}
-                title={blocked(s) ? `Save first: ${warehouseMissing.join(', ')}` : undefined}
-                onClick={() => changeStatus(s)}
+                type="button"
+                className={`btn ${targetStatus === s ? 'primary' : 'ghost'}`}
+                disabled={submitting}
+                aria-pressed={targetStatus === s}
+                onClick={() => setSelectedStatus(s === report.HandlingStatus ? '' : s)}
               >
                 {s}
               </button>
             ))}
           </div>
-          {report.HandlingStatus !== WAREHOUSE && warehouseMissing.length > 0 && (
-            <p className="muted small">
-              To send to warehouse, first complete and save: <strong>{warehouseMissing.join(' and ')}</strong>
-              {warehouseMissing.includes('Issue report') && ' (Issue found, plus category and description if Yes)'}.
-            </p>
+          {report.HandlingStatus === WAREHOUSE && !statusChanged && (
+            <p className="small">🚚 This product is at the warehouse. Picking a status here takes it back from the warehouse when you submit.</p>
+          )}
+          {statusChanged && (
+            <p className="small">Selected <strong>{targetStatus}</strong>, not saved yet. Press <strong>Submit report</strong> to save it.</p>
           )}
           <h3>Status history</h3>
           <ol className="timeline">
@@ -208,7 +371,7 @@ export default function ReportDetail() {
       {(report.HandlingStatus === WAREHOUSE || check) && (
         <section className="card">
           <div className="page-head">
-            <h2>Warehouse check</h2>
+            <h2>Warehouse Check Remark</h2>
             <VerdictBadge issueValid={check?.IssueValid} />
           </div>
           {!check?.IssueValid ? (
@@ -231,25 +394,43 @@ export default function ReportDetail() {
         </section>
       )}
 
-      <IssueForm
-        key={report.ReportID}
-        report={report}
+      <IssueFields
+        value={form}
+        onChange={(v) => { setIssue(v); setSubmitDone(false); }}
         categories={appConfig?.issueCategories[report.ProductType] || []}
-        onDirtyChange={setIssueDirty}
-        onSaved={(updated) => setData((d) => ({ ...d, report: updated }))}
+        errors={showErrors ? formErrors : {}}
+        disabled={submitting}
       />
 
       <div className="detail-grid">
         <AssignmentCard report={report} assignments={data.assignments || []} onChanged={load}>
           <label className="assignment-notes">
-            Inspection notes (saved with the next status change)
+            Inspection notes (saved with the status when you submit)
             <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
           </label>
         </AssignmentCard>
-        <VideoCard report={report} onUploaded={(updated) => setData((d) => ({ ...d, report: updated }))} />
+        <VideoCard
+          report={report}
+          uploadRef={uploadRef}
+          onPendingChange={(p) => { setVideoPending(p); if (p) setSubmitDone(false); }}
+          onUploaded={(updated) => setData((d) => ({ ...d, report: updated }))}
+        />
       </div>
 
       <LabelCard report={report} labelPrints={data.labelPrints || []} onPrinted={load} />
+
+      <ReportActions
+        report={report}
+        history={history}
+        checks={checks}
+        changes={changes}
+        step={submitStep}
+        error={submitError}
+        done={submitDone}
+        unsaved={changes || submitting}
+        onSubmit={submit}
+        onSent={load}
+      />
     </>
   );
 }

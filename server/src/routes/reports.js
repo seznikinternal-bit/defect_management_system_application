@@ -8,6 +8,7 @@ import { requireRole } from '../middleware/auth.js';
 import { newId, nowStamp } from '../utils/ids.js';
 import { config } from '../config/env.js';
 import * as crm from '../services/zoho/crm.js';
+import * as workdrive from '../services/zoho/workdrive.js';
 import { dayKey, todayKey } from '../utils/dates.js';
 
 const router = Router();
@@ -108,6 +109,96 @@ router.post('/:id/labels', staffOnly, asyncHandler(async (req, res) => {
     UpdatedAt: now,
   });
   res.json(updated);
+}));
+
+// DELETE /api/reports/:id?deleteVideos=1|0  (admin only)
+// 1. Deletes the report and its linked rows in the Sheet (history, assignments, label prints,
+//    warehouse check and its corrections).
+// 2. Empties the fields this app wrote on the CRM record (serial number, issue details, video links). Skipped
+//    when another report for the same AWB still exists, so that report keeps its CRM details.
+// 3. With deleteVideos=1, moves the agent and warehouse videos to the WorkDrive trash, unless
+//    another report still uses the same file.
+// Steps 2 and 3 can fail on their own (the Sheet part is already done); the answer says what
+// happened to each, so the admin can finish that part by hand.
+router.delete('/:id', requireRole('admin'), asyncHandler(async (req, res) => {
+  const { deleteVideos } = z.object({ deleteVideos: z.enum(['0', '1']).default('1') }).parse(req.query);
+  const report = await getOr404(req.params.id);
+  const check = await store.getWarehouseCheck(report.ReportID).catch(() => null);
+
+  const sheetResult = await store.deleteReportData(report.ReportID);
+  const result = { reportId: report.ReportID, awb: report.AWB, sheet: sheetResult, crm: null, videos: [] };
+
+  const remaining = await store.listReports();
+  const others = remaining.filter((r) => r.AWB.toUpperCase() === report.AWB.toUpperCase());
+
+  // CRM
+  if (config.lookupSource !== 'zoho') {
+    result.crm = { status: 'skipped', reason: 'Sample data: there is no CRM to clean.' };
+  } else if (others.length) {
+    result.crm = { status: 'skipped', reason: `Report ${others[0].ReportID} also has AWB ${report.AWB}, so the CRM details were kept for it.` };
+  } else {
+    try {
+      const cleared = await crm.clearReportFields(report.AWB);
+      result.crm = cleared ? { status: 'cleared' } : { status: 'skipped', reason: `No CRM record found for AWB ${report.AWB}.` };
+    } catch (err) {
+      result.crm = { status: 'failed', reason: err.message };
+    }
+  }
+
+  // WorkDrive videos
+  const files = [
+    { label: 'Agent video', id: report.VideoFileID },
+    { label: 'Warehouse video', id: check?.VideoFileID },
+  ].filter((f) => f.id);
+  if (files.length && deleteVideos === '0') {
+    result.videos = files.map((f) => ({ label: f.label, status: 'kept' }));
+  } else if (files.length) {
+    const checks = await store.listWarehouseChecks().catch(() => []);
+    const inUse = new Set([...remaining.map((r) => r.VideoFileID), ...checks.map((c) => c.VideoFileID)].filter(Boolean));
+    for (const f of files) {
+      if (inUse.has(f.id)) {
+        result.videos.push({ label: f.label, status: 'kept', reason: 'Another report uses the same video file.' });
+        continue;
+      }
+      try {
+        await workdrive.trashFile(f.id);
+        result.videos.push({ label: f.label, status: 'deleted' });
+      } catch (err) {
+        result.videos.push({ label: f.label, status: 'failed', reason: err.message });
+      }
+    }
+  }
+
+  console.log(`[reports] Admin ${req.user.username} deleted report ${report.ReportID} (AWB ${report.AWB}):`, JSON.stringify({ sheet: sheetResult, crm: result.crm?.status, videos: result.videos.map((v) => `${v.label}: ${v.status}`) }));
+  res.json(result);
+}));
+
+// PATCH /api/reports/:id/serial { serialNumber } — corrects the serial number (admin, or the
+// report's own agent). Saved on the report and written to the CRM, overwriting what is there.
+// A CRM problem doesn't undo the Sheet change; the answer says what happened (crm: saved |
+// skipped | failed) so the page can warn.
+router.patch('/:id/serial', staffOnly, asyncHandler(async (req, res) => {
+  const { serialNumber } = z.object({ serialNumber: z.string().trim().max(100, 'Serial number: at most 100 characters') }).parse(req.body);
+  const report = await getOr404(req.params.id);
+  if (req.user.role === 'agent' && report.AssignedAgent !== req.user.id && report.CreatedBy !== req.user.id) {
+    throw new HttpError(403, 'Only the agent of this report or an admin can change its serial number');
+  }
+  if (serialNumber === (report.SerialNumber || '')) return res.json({ report, crm: { status: 'unchanged' } });
+
+  const updated = await store.updateReport(report.ReportID, { SerialNumber: serialNumber, UpdatedAt: nowStamp() });
+  let crmResult;
+  if (config.lookupSource !== 'zoho') {
+    crmResult = { status: 'skipped', reason: 'Sample data: there is no CRM.' };
+  } else {
+    try {
+      const saved = await crm.setSerialNumber(report.AWB, serialNumber);
+      crmResult = saved ? { status: 'saved' } : { status: 'skipped', reason: `No CRM record found for AWB ${report.AWB}.` };
+    } catch (err) {
+      console.error(`Could not save the serial number to CRM (AWB ${report.AWB}):`, err.message);
+      crmResult = { status: 'failed', reason: err.message };
+    }
+  }
+  res.json({ report: updated, crm: crmResult });
 }));
 
 // PATCH /api/reports/:id/assign { agentId }  (admin only) — Step 7

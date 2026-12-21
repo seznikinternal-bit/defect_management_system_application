@@ -161,6 +161,42 @@ export async function saveIssueDetails(awb, { issueFound, issueCategory, issueDe
   return true;
 }
 
+// Empties the fields this app writes on the CRM record of an AWB (serial number, issue details
+// and both video links), used when an admin deletes a report. The customer record itself is
+// kept. Returns false when the AWB has no CRM record.
+export async function clearReportFields(awb) {
+  assertCrmConfigured();
+  const { module, fields } = config.zoho.crm;
+  const found = await findByAwb(awb);
+  if (!found) return false;
+  const record = {};
+  for (const key of ['serialNumber', 'issueFound', 'issueCategory', 'issueDescription', 'issueHandledBy', 'video1Link', 'video2Link']) {
+    if (fields[key]) record[fields[key]] = null;
+  }
+  const res = await zohoRequest({ method: 'PUT', url: `${crmBase()}/${module}/${found.crmRecordId}`, data: { data: [record] } });
+  const result = res.data?.data?.[0];
+  if (result?.status !== 'success') throw new Error(`CRM did not accept the change: ${JSON.stringify(result || res.data)}`);
+  return true;
+}
+
+// Sets (overwrites) the serial number on the CRM record of an AWB, used when someone edits
+// it on the report page. An empty value empties the CRM field. Returns false when the AWB
+// has no CRM record.
+export async function setSerialNumber(awb, serialNumber) {
+  assertCrmConfigured();
+  const { module, fields } = config.zoho.crm;
+  const found = await findByAwb(awb);
+  if (!found) return false;
+  const res = await zohoRequest({
+    method: 'PUT',
+    url: `${crmBase()}/${module}/${found.crmRecordId}`,
+    data: { data: [{ [fields.serialNumber]: serialNumber || null }] },
+  });
+  const result = res.data?.data?.[0];
+  if (result?.status !== 'success') throw new Error(`CRM did not accept the serial number: ${JSON.stringify(result || res.data)}`);
+  return true;
+}
+
 // Fills in the serial number on the CRM record of an AWB, only when the CRM has none yet
 // (an existing serial number is never overwritten). Returns true when written.
 export async function saveSerialNumber(awb, serialNumber) {
