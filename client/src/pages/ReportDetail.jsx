@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -7,12 +7,16 @@ import ProductImage from '../components/ProductImage.jsx';
 import AssignmentCard from '../components/AssignmentCard.jsx';
 import VideoCard from '../components/VideoCard.jsx';
 import LabelCard from '../components/LabelCard.jsx';
+import SeznikNotes from '../components/SeznikNotes.jsx';
 import { VerdictBadge } from './Warehouse.jsx';
 import { formatDateTime, PRODUCT_LABELS } from '../utils/format.js';
 
 import { missingSteps } from '../utils/progress.js';
 
 const WAREHOUSE = 'Sent to Warehouse';
+
+// The text reader is large, so it loads only when "📷 Scan" is pressed.
+const SerialScanner = lazy(() => import('../components/SerialScanner.jsx'));
 
 // The issue report as saved on the report, in the form's shape.
 const issueFromReport = (r) => ({
@@ -160,6 +164,7 @@ function SerialNumberField({ report, canEdit, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState(null); // { tone, text }
+  const [scanning, setScanning] = useState(false);
 
   const start = () => {
     setValue(report.SerialNumber || '');
@@ -188,12 +193,20 @@ function SerialNumberField({ report, canEdit, onSaved }) {
 
   if (editing) {
     return (
-      <form className="inline-form" onSubmit={save}>
-        <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus maxLength={100} placeholder="Serial number" />
-        <button className="btn primary small" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-        <button type="button" className="btn ghost small" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
-        {error && <div className="field-error">{error}</div>}
-      </form>
+      <>
+        <form className="inline-form" onSubmit={save}>
+          <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus maxLength={100} placeholder="Serial number" />
+          <button type="button" className="btn ghost small" disabled={busy} onClick={() => setScanning((s) => !s)}>📷 Scan</button>
+          <button className="btn primary small" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+          <button type="button" className="btn ghost small" disabled={busy} onClick={() => { setScanning(false); setEditing(false); }}>Cancel</button>
+          {error && <div className="field-error">{error}</div>}
+        </form>
+        {scanning && (
+          <Suspense fallback={<p className="muted small">Starting camera…</p>}>
+            <SerialScanner onDetected={(s) => { setValue(s); setScanning(false); }} onClose={() => setScanning(false)} />
+          </Suspense>
+        )}
+      </>
     );
   }
   return (
@@ -321,7 +334,7 @@ export default function ReportDetail() {
             <dd>
               <SerialNumberField
                 report={report}
-                canEdit={user.role === 'admin' || report.AssignedAgent === user.id || report.CreatedBy === user.id}
+                canEdit={user.role === 'admin' || (report.AssignedAgent || report.CreatedBy) === user.id}
                 onSaved={(updated) => setData((d) => ({ ...d, report: updated }))}
               />
             </dd>
@@ -367,6 +380,8 @@ export default function ReportDetail() {
           </ol>
         </section>
       </div>
+
+      <SeznikNotes notes={data.seznik} />
 
       {(report.HandlingStatus === WAREHOUSE || check) && (
         <section className="card">

@@ -1,4 +1,4 @@
-/* ── Design tokens ── */
+﻿/* ── Design tokens ── */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
 :root {
@@ -748,3 +748,64 @@ a.badge:hover { filter: brightness(.95); text-decoration: underline; }
 @media (max-width: 400px) {
   .stats { grid-template-columns: 1fr; }
 }
+
+/* Serial number input with a Scan button beside it */
+
+
+
+/* Serial scanner: draw a box around the S/N line on the photo */
+.box-picker { position: relative; touch-action: none; user-select: none; cursor: crosshair; max-width: 100%; margin: 8px 0; border-radius: 10px; overflow: hidden; }
+.box-picker img { display: block; width: 100%; height: auto; pointer-events: none; }
+.box-picker-rect { position: absolute; border: 2px solid #22c55e; background: rgba(34, 197, 94, 0.15); pointer-events: none; }
+
+
+.zoom-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+.zoom-row input[type=range] { flex: 1; }
+
+
+/* ── New report: customer & product details ── */
+.icon { flex: none; vertical-align: -0.15em; }
+.details-head { margin: -1.35rem -1.35rem 1.1rem; padding: 1rem 1.35rem; border-bottom: 1px solid var(--line); }
+.details-head h2 { margin: 0; }
+.details-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 1rem; }
+.alert-icon { display: flex; align-items: center; gap: 0.6rem; }
+.alert.success.alert-icon { border: 1px solid rgba(46, 125, 82, 0.25); }
+.alert.warn.alert-icon { border: 1px solid rgba(176, 112, 18, 0.25); }
+
+/* An input with an icon button inside it (copy AWB, scan serial) or a tick */
+.input-icon { position: relative; display: flex; align-items: center; }
+.input-icon input { flex: 1; width: 100%; padding-right: 2.5rem; }
+.input-icon.has-chip input { padding-right: 5.6rem; }
+.input-icon.ok input { border-color: var(--ok); }
+.icon-btn { position: absolute; right: 0.4rem; display: inline-flex; padding: 0.3rem; border: 0; background: none; color: var(--muted); border-radius: 6px; cursor: pointer; }
+.icon-btn:hover { color: var(--navy); background: var(--periwinkle-bg); }
+.scan-chip { position: absolute; right: 0.35rem; display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.28rem 0.6rem; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--navy); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+.scan-chip:hover { border-color: var(--periwinkle); background: var(--periwinkle-bg); }
+.input-check { position: absolute; right: 0.7rem; display: inline-flex; color: var(--ok); pointer-events: none; }
+
+/* The serial-number reader panel under the fields */
+.serial-scanner { margin: 0.25rem 0 1rem; padding: 1rem; background: var(--bg-light); border: 1px solid var(--line); border-radius: var(--radius); }
+.serial-scanner label { margin-bottom: 0.9rem; }
+.panel-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.btn-link { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.45rem 0.6rem; border: 0; background: none; color: var(--navy); font: inherit; font-weight: 500; cursor: pointer; border-radius: var(--radius-sm); }
+.btn-link:hover { background: var(--periwinkle-bg); }
+
+/* Customer reported issue & diagnosis (read-only, from Seznik Automation) */
+.diagnosis { margin: 1rem 0 0; background: var(--bg-light); border: 1px solid var(--line); border-radius: var(--radius); padding: 0; overflow: hidden; box-shadow: none; }
+.card.diagnosis { margin-bottom: 1rem; }
+.diagnosis-head { padding: 0.9rem 1.1rem; }
+.diagnosis-head h2 { margin: 0 0 0.15rem; font-size: 1rem; }
+.diagnosis-head p { margin: 0; }
+.diagnosis-note { margin: 0; padding: 0 1.1rem 0.9rem; }
+.diagnosis-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); border-top: 1px solid var(--line); background: #fff; }
+.diagnosis-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; padding: 0.85rem 1.1rem; border-left: 1px solid var(--line); min-width: 0; }
+.diagnosis-cell:first-child { border-left: 0; }
+.diagnosis-label { font-size: 0.86rem; color: var(--muted); }
+.diagnosis-value { font-size: 0.95rem; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .diagnosis-cell { border-left: 0; border-top: 1px solid var(--line); } .diagnosis-cell:first-child { border-top: 0; } }
+
+/* Footer of the details card: back on the left, create on the right */
+.form-footer { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 1.25rem -1.35rem -1.35rem; padding: 0.9rem 1.35rem; border-top: 1px solid var(--line); }
+
+.form-sub { margin: 0.4rem 0 0.7rem; font-size: 1rem; }
+

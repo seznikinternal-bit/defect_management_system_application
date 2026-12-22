@@ -51,6 +51,27 @@ export const config = {
         issueCategory: env.ZOHO_CRM_FIELD_ISSUE_CATEGORY || 'Product_Issue',
         issueDescription: env.ZOHO_CRM_FIELD_ISSUE_DESCRIPTION || 'Issue_Description',
         issueHandledBy: env.ZOHO_CRM_FIELD_ISSUE_HANDLED_BY || 'Issue_adde_by', // lookup to the CRM "Agents" module
+        // What the customer reported (text fields): saved when a customer is added from this app,
+        // and shown read-only on the report. Not the agent's own issue report above.
+        chatSupportRemarks: env.ZOHO_CRM_FIELD_CHAT_SUPPORT_REMARKS || 'Chat_Support_Remarks',
+        customerIssueCategory: env.ZOHO_CRM_FIELD_CUSTOMER_ISSUE_CATEGORY || 'Issue_Category',
+        customerIssueSubCategory: env.ZOHO_CRM_FIELD_CUSTOMER_ISSUE_SUB_CATEGORY || 'Issue_Sub_Category',
+        resolutionMethod: env.ZOHO_CRM_FIELD_RESOLUTION_METHOD || 'Resolution_Method',
+      },
+      // Second CRM module, only READ when an AWB is scanned: customer details plus what the
+      // customer reported to chat support. The app never writes to it. ZOHO_SEZNIK_MODULE=off disables it.
+      seznik: {
+        module: (env.ZOHO_SEZNIK_MODULE ?? 'Seznik_Automation').trim() === 'off' ? '' : (env.ZOHO_SEZNIK_MODULE || 'Seznik_Automation').trim(),
+        fields: {
+          awb: env.ZOHO_SEZNIK_FIELD_AWB || 'Pickup_Tracking_Id',
+          customerName: env.ZOHO_SEZNIK_FIELD_CUSTOMER_NAME || 'Name',
+          customerPhone: env.ZOHO_SEZNIK_FIELD_CUSTOMER_PHONE || 'DT_Number',
+          productName: env.ZOHO_SEZNIK_FIELD_PRODUCT_NAME || 'DT_Product_Name',
+          reportedIssue: env.ZOHO_SEZNIK_FIELD_REPORTED_ISSUE || 'Agent_Remarks',
+          issueCategory: env.ZOHO_SEZNIK_FIELD_ISSUE_CATEGORY || 'Issue_Category',
+          issueSubCategory: env.ZOHO_SEZNIK_FIELD_ISSUE_SUB_CATEGORY || 'Issue_Sub_Category',
+          resolutionMethod: env.ZOHO_SEZNIK_FIELD_RESOLUTION_METHOD || 'Issue_Requires_Replacement_Exchange_Refund1',
+        },
       },
     },
     workdriveFolderId: env.ZOHO_WORKDRIVE_FOLDER_ID || '',

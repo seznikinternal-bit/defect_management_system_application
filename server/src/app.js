@@ -13,10 +13,13 @@ import adminRoutes from './routes/admin.js';
 import warehouseRoutes from './routes/warehouse.js';
 import userRoutes from './routes/users.js';
 import targetRoutes from './routes/targets.js';
+import ocrRoutes from './routes/ocr.js';
 
 export function createApp() {
   const app = express();
   app.use(cors({ origin: config.clientOrigin }));
+  // Before the general body parser: label photos need a bigger limit than other requests.
+  app.use('/api/ocr', requireAuth, ocrRoutes);
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (req, res) => res.json({ ok: true, dataSource: config.dataSource, lookupSource: config.lookupSource }));

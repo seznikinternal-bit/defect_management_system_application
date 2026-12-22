@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { store } from '../services/store/index.js';
 import { accounts } from '../services/accounts/index.js';
-import { PRODUCT_TYPES, STATUSES, DEFAULT_STATUS, COMPLETED_STATUSES, ISSUE_CATEGORIES, AWB_PATTERN, LABEL_SIZES, WAREHOUSE_STATUS, warehouseBlockers, PRODUCT_MODELS, matchModel, sectionOf } from '../config/constants.js';
+import { PRODUCT_TYPES, STATUSES, DEFAULT_STATUS, COMPLETED_STATUSES, ISSUE_CATEGORIES, AWB_PATTERN, LABEL_SIZES, WAREHOUSE_STATUS, warehouseBlockers, PRODUCT_MODELS, matchModel, sectionOf, isReportAgent } from '../config/constants.js';
 import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { requireRole } from '../middleware/auth.js';
 import { newId, nowStamp } from '../utils/ids.js';
@@ -10,6 +10,7 @@ import { config } from '../config/env.js';
 import * as crm from '../services/zoho/crm.js';
 import * as workdrive from '../services/zoho/workdrive.js';
 import { dayKey, todayKey } from '../utils/dates.js';
+import { seznikNotes } from '../services/lookup.js';
 
 const router = Router();
 
@@ -60,9 +61,9 @@ router.get('/', asyncHandler(async (req, res) => {
   if (model) rows = rows.filter((r) => Object.keys(PRODUCT_MODELS).some((t) => matchModel(t, r.ProductName) === model));
   if (issue === 'yes') rows = rows.filter((r) => r.IssueFound === 'Yes');
   if (category) rows = rows.filter((r) => r.IssueFound === 'Yes' && r.IssueCategory === category);
-  // Agents only ever see their own reports (assigned to them or created by them); admins
-  // (and warehouse) see everyone's. Enforced here, so it holds whatever the page asks for.
-  if (mine === '1' || req.user.role === 'agent') rows = rows.filter((r) => r.AssignedAgent === req.user.id || r.CreatedBy === req.user.id);
+  // Agents only ever see their own reports (assigned to them, or created by them while nobody
+  // is assigned); admins (and warehouse) see everyone's. Enforced here, whatever the page asks for.
+  if (mine === '1' || req.user.role === 'agent') rows = rows.filter((r) => isReportAgent(r, req.user.id));
   if (agent === 'unassigned') rows = rows.filter((r) => !r.AssignedAgent);
   else if (agent) rows = rows.filter((r) => r.AssignedAgent === agent);
   rows = [...rows].sort((a, b) => b.CreatedAt.localeCompare(a.CreatedAt));
@@ -71,7 +72,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
 router.get('/:id', asyncHandler(async (req, res) => {
   const report = await getOr404(req.params.id);
-  const [history, assignments, labelPrints, warehouseCheck] = await Promise.all([
+  const [history, assignments, labelPrints, warehouseCheck, seznik] = await Promise.all([
     store.listStatusHistory(report.ReportID),
     store.listAssignments(report.ReportID),
     store.listLabelPrints(report.ReportID),
@@ -81,6 +82,8 @@ router.get('/:id', asyncHandler(async (req, res) => {
       console.error('Reading WarehouseChecks failed:', err.message);
       return null;
     }),
+    // What the customer reported to chat support (Seznik_Automation), read live, never stored.
+    seznikNotes(report.AWB),
   ]);
   res.json({
     report,
@@ -88,6 +91,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
     assignments: assignments.sort((a, b) => a.AssignedAt.localeCompare(b.AssignedAt)),
     labelPrints: labelPrints.sort((a, b) => b.PrintedAt.localeCompare(a.PrintedAt)),
     warehouseCheck,
+    seznik,
   });
 }));
 
@@ -180,7 +184,7 @@ router.delete('/:id', requireRole('admin'), asyncHandler(async (req, res) => {
 router.patch('/:id/serial', staffOnly, asyncHandler(async (req, res) => {
   const { serialNumber } = z.object({ serialNumber: z.string().trim().max(100, 'Serial number: at most 100 characters') }).parse(req.body);
   const report = await getOr404(req.params.id);
-  if (req.user.role === 'agent' && report.AssignedAgent !== req.user.id && report.CreatedBy !== req.user.id) {
+  if (req.user.role === 'agent' && !isReportAgent(report, req.user.id)) {
     throw new HttpError(403, 'Only the agent of this report or an admin can change its serial number');
   }
   if (serialNumber === (report.SerialNumber || '')) return res.json({ report, crm: { status: 'unchanged' } });

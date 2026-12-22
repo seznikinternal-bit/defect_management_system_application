@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useState } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../api/client.js';
 import { awbFromScan } from '../utils/scan.js';
@@ -6,11 +6,34 @@ import { useAuth } from '../context/AuthContext.jsx';
 
 // The barcode library is large, so it loads only when the camera is opened.
 const CameraScanner = lazy(() => import('../components/CameraScanner.jsx'));
+const SerialScanner = lazy(() => import('../components/SerialScanner.jsx'));
 import StatusBadge from '../components/StatusBadge.jsx';
+import SeznikNotes from '../components/SeznikNotes.jsx';
+import Icon from '../components/Icon.jsx';
 import { PRODUCT_LABELS, formatDateTime } from '../utils/format.js';
 import { matchModel, sectionOf } from '../utils/products.js';
 
 const EMPTY = { customerName: '', customerPhone: '', productName: '', serialNumber: '' };
+// The "Customer not in the CRM?" form. The last four are what the customer reported (optional).
+const EMPTY_CRM = {
+  awb: '', customerName: '', customerPhone: '', serialNumber: '', productName: '',
+  reportedIssue: '', issueCategory: '', issueSubCategory: '', resolutionMethod: '',
+};
+
+// A dropdown of the CRM's choices; plain text box when the list couldn't be loaded.
+function OptionField({ label, value, onChange, options }) {
+  return (
+    <label>{label}
+      {options?.length ? (
+        <select value={value} onChange={onChange}>
+          <option value="">Select…</option>
+          {value && !options.includes(value) && <option>{value}</option>}
+          {options.map((o) => <option key={o}>{o}</option>)}
+        </select>
+      ) : <input value={value} onChange={onChange} maxLength={255} />}
+    </label>
+  );
+}
 
 export default function NewReport() {
   const { type } = useParams();
@@ -25,6 +48,9 @@ export default function NewReport() {
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
   const [duplicateId, setDuplicateId] = useState('');
+  const [serialScan, setSerialScan] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const awbInputRef = useRef(null);
 
   const runLookup = useCallback(async (raw) => {
     const value = awbFromScan(raw).toUpperCase();
@@ -61,29 +87,63 @@ export default function NewReport() {
 
   // "Add customer to CRM": for a customer that isn't in the CRM yet.
   const [addOpen, setAddOpen] = useState(false);
-  const [crmForm, setCrmForm] = useState({ awb: '', customerName: '', customerPhone: '', serialNumber: '', productName: '' });
+  const [crmForm, setCrmForm] = useState(EMPTY_CRM);
   const [crmBusy, setCrmBusy] = useState(false);
   const [crmError, setCrmError] = useState('');
   const [crmFields, setCrmFields] = useState({});
+  const [crmOptions, setCrmOptions] = useState(null); // dropdown choices from the CRM, loaded when the form opens
   const setCrm = (k) => (e) => setCrmForm((f) => ({ ...f, [k]: e.target.value }));
 
   const toggleAdd = () => {
     setAddOpen((o) => !o);
     setCrmError('');
     setCrmForm((f) => ({ ...f, awb: f.awb || awb }));
+    if (!crmOptions) api.crmOptions().then(setCrmOptions).catch(() => setCrmOptions({ available: false }));
   };
 
-  const addToCrm = async (e) => {
+  // "Add customer" form: a customer in neither CRM module.
+  const addToCrm = (e) => {
     e.preventDefault();
+    saveCustomerAndCreate(crmForm, (msg, fields) => { setCrmFields(fields); setCrmError(msg); });
+  };
+
+  // AWB found in Seznik_Automation but not in Mustangg_Issue: save the customer to Mustangg_Issue
+  // (where the app keeps its issue details and video links), then create the report.
+  const saveFromSeznik = () => {
+    const crmName = crmProductFor(form.productName);
+    if (!crmName) {
+      setError(`"${form.productName}" has no matching product to save in Mustangg_Issue. Use "Add customer" above and pick the product.`);
+      return;
+    }
+    // What the customer reported (read from Seznik_Automation) is saved on the new record too.
+    const notes = lookup.details?.seznik || {};
+    saveCustomerAndCreate(
+      {
+        awb: lookup.awb, customerName: form.customerName, customerPhone: form.customerPhone, serialNumber: form.serialNumber, productName: crmName,
+        reportedIssue: notes.reportedIssue || '', issueCategory: notes.issueCategory || '',
+        issueSubCategory: notes.issueSubCategory || '', resolutionMethod: notes.resolutionMethod || '',
+      },
+      (msg, fields) => { setFieldErrors(fields); setError(msg); },
+    );
+  };
+
+  // The Mustangg_Issue product (CRM Products list) of the same family as a product name.
+  const crmProductFor = (name) => {
+    const family = matchModel(appConfig?.productFamilies, type, name);
+    return family ? (appConfig?.crmProducts?.[type] || []).find((p) => matchModel(appConfig?.productFamilies, type, p) === family) || '' : '';
+  };
+
+  const saveCustomerAndCreate = async (input, showError) => {
     setCrmBusy(true);
     setCrmError('');
     setCrmFields({});
+    setError('');
+    setFieldErrors({});
     let res;
     try {
-      res = await api.addCrmCustomer(crmForm);
+      res = await api.addCrmCustomer(input);
     } catch (err) {
-      setCrmFields(err.body?.fields || {});
-      setCrmError(err instanceof ApiError && err.status === 409 ? `${err.message}. Search for it above instead.` : err.message);
+      showError(err instanceof ApiError && err.status === 409 ? `${err.message}. Search for it above instead.` : err.message, err.body?.fields || {});
       setCrmBusy(false);
       return;
     }
@@ -102,7 +162,7 @@ export default function NewReport() {
     setError('');
     setDuplicateId('');
     setAddOpen(false);
-    setCrmForm({ awb: '', customerName: '', customerPhone: '', serialNumber: '', productName: '' });
+    setCrmForm(EMPTY_CRM);
 
     // Then create the report for this customer straight away.
     try {
@@ -152,7 +212,30 @@ export default function NewReport() {
   };
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  // Copy the AWB to the clipboard (shows a tick for a moment).
+  const copyAwb = async () => {
+    try {
+      await navigator.clipboard.writeText(lookup.awb);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* clipboard not allowed: nothing to do */ }
+  };
+
+  // "Back to previous": step 1 again, with the AWB still typed in.
+  const backToScan = () => {
+    setLookup(null);
+    setForm(EMPTY);
+    setError('');
+    setFieldErrors({});
+    setDuplicateId('');
+    setSerialScan(false);
+    awbInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    awbInputRef.current?.focus();
+  };
   const openReports = lookup?.existingReports || [];
+  // In Seznik_Automation only: the customer must be saved to Mustangg_Issue before the report.
+  const onlyInSeznik = lookup?.details?.inMustangg === false;
 
   // Each section only takes its own product families (Printers: DEV Printer, Vacuum: Mustangg / Stark).
   const models = appConfig?.productModels?.[type] || [];
@@ -171,6 +254,7 @@ export default function NewReport() {
         <form className="awb-row" onSubmit={(e) => { e.preventDefault(); runLookup(awb); }}>
           <input
             className="awb-input"
+            ref={awbInputRef}
             placeholder="Scan with USB scanner or type AWB, then press Enter"
             value={awb}
             onChange={(e) => { setAwb(e.target.value); setLookup(null); }}
@@ -214,6 +298,15 @@ export default function NewReport() {
                   {(appConfig?.crmProducts?.[type] || []).map((m) => <option key={m}>{m}</option>)}
                 </select>
                 {crmFields.productName && <span className="field-error">{crmFields.productName}</span>}</label>
+            </div>
+            <h3 className="form-sub">Customer reported issue &amp; diagnosis <span className="muted small">(optional)</span></h3>
+            <label>Customer reported issue
+              <textarea rows={3} maxLength={2000} value={crmForm.reportedIssue} onChange={setCrm('reportedIssue')} />
+              {crmFields.reportedIssue && <span className="field-error">{crmFields.reportedIssue}</span>}</label>
+            <div className="grid-2">
+              <OptionField label="Issue category" value={crmForm.issueCategory} onChange={setCrm('issueCategory')} options={crmOptions?.issueCategories?.[type]} />
+              <OptionField label="Issue sub category" value={crmForm.issueSubCategory} onChange={setCrm('issueSubCategory')} options={crmOptions?.issueSubCategories} />
+              <OptionField label="Resolution method" value={crmForm.resolutionMethod} onChange={setCrm('resolutionMethod')} options={crmOptions?.resolutionMethods} />
             </div>
             {crmError && <div className="alert error">{crmError}</div>}
             <div className="actions">
@@ -259,12 +352,28 @@ export default function NewReport() {
       )}
 
       {lookup && !wrongProduct && (
-        <form className="card" onSubmit={submit}>
-          <h2>2. Customer &amp; product details</h2>
-          {lookup.details ? (
-            <div className="alert success">Details found in CRM for AWB {lookup.awb}. Check them before saving.</div>
+        <form className="card details-card" onSubmit={(e) => { if (onlyInSeznik) { e.preventDefault(); saveFromSeznik(); } else submit(e); }}>
+          <div className="details-head">
+            <h2>2. Customer &amp; product details</h2>
+          </div>
+          {onlyInSeznik ? (
+            <div className="alert info alert-icon">
+              <Icon name="info" />
+              <span>
+                Found in Seznik Automation, but this customer isn't in Mustangg_Issue yet. Check the details, then press
+                <strong> Save to Mustangg_Issue &amp; create report</strong>: the customer is added to Mustangg_Issue and the report is created.
+              </span>
+            </div>
+          ) : lookup.details ? (
+            <div className="alert success alert-icon">
+              <Icon name="info" />
+              <span>Details found in CRM for AWB <strong>{lookup.awb}</strong>. Please verify before saving.</span>
+            </div>
           ) : (
-            <div className="alert warn">No CRM record found for AWB {lookup.awb}. Enter the details manually.</div>
+            <div className="alert warn alert-icon">
+              <Icon name="info" />
+              <span>No CRM record found for AWB <strong>{lookup.awb}</strong>. Enter the details manually.</span>
+            </div>
           )}
           {openReports.length > 0 && (
             <div className="alert warn">
@@ -278,13 +387,27 @@ export default function NewReport() {
               </ul>
             </div>
           )}
-          <div className="grid-2">
-            <label>AWB number<input value={lookup.awb} readOnly /></label>
+          <div className="details-grid">
+            <label>AWB number
+              <span className="input-icon">
+                <input value={lookup.awb} readOnly />
+                <button type="button" className="icon-btn" onClick={copyAwb} aria-label="Copy AWB number" title={copied ? 'Copied' : 'Copy AWB number'}>
+                  <Icon name={copied ? 'check' : 'copy'} />
+                </button>
+              </span>
+            </label>
             <label>Customer name *<input value={form.customerName} onChange={set('customerName')} />
               {fieldErrors.customerName && <span className="field-error">{fieldErrors.customerName}</span>}</label>
             <label>Customer number (DT Number)<input value={form.customerPhone} onChange={set('customerPhone')} inputMode="tel" />
               {fieldErrors.customerPhone && <span className="field-error">{fieldErrors.customerPhone}</span>}</label>
-            <label>Serial number<input value={form.serialNumber} onChange={set('serialNumber')} /></label>
+            <label>Serial number
+              <span className="input-icon has-chip">
+                <input value={form.serialNumber} onChange={set('serialNumber')} placeholder="Enter serial number" />
+                <button type="button" className="scan-chip" onClick={() => setSerialScan((s) => !s)} aria-expanded={serialScan}>
+                  <Icon name="camera" size={14} /> Scan
+                </button>
+              </span>
+            </label>
             <label>Product *
               <select value={form.productName} onChange={set('productName')}>
                 <option value="">Select…</option>
@@ -292,8 +415,26 @@ export default function NewReport() {
               </select>
               {fieldErrors.productName && <span className="field-error">{fieldErrors.productName}</span>}</label>
           </div>
-          <div className="actions">
-            <button className="btn primary" disabled={busy || !form.productName}>{busy ? 'Saving…' : 'Create report'}</button>
+          {serialScan && (
+            <Suspense fallback={<p className="muted small">Starting camera…</p>}>
+              <SerialScanner
+                onDetected={(s) => { setForm((f) => ({ ...f, serialNumber: s })); setSerialScan(false); }}
+                onClose={() => setSerialScan(false)}
+              />
+            </Suspense>
+          )}
+          {lookup.details?.seznik && <SeznikNotes notes={{ found: true, ...lookup.details.seznik }} card={false} />}
+          <div className="form-footer">
+            <button type="button" className="btn-link" onClick={backToScan}><Icon name="chevron-left" /> Back to previous</button>
+            {onlyInSeznik ? (
+              <button className="btn primary" disabled={crmBusy || !form.productName || !form.customerName.trim()}>
+                <Icon name="check" /> {crmBusy ? 'Saving and creating report…' : 'Save to Mustangg_Issue & create report'}
+              </button>
+            ) : (
+              <button className="btn primary" disabled={busy || !form.productName}>
+                <Icon name="check" /> {busy ? 'Saving…' : 'Create report'}
+              </button>
+            )}
           </div>
         </form>
       )}

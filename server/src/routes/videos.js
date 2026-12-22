@@ -9,6 +9,7 @@ import { uploadFile, createExternalLink } from '../services/zoho/workdrive.js';
 import { saveVideoLink } from '../services/zoho/crm.js';
 import { config } from '../config/env.js';
 import { nowStamp } from '../utils/dates.js';
+import { isReportAgent } from '../config/constants.js';
 
 const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
 const BLOB_ACCESS = process.env.BLOB_ACCESS || 'private';
@@ -103,14 +104,14 @@ export function createVideoRoutes({ load, blobFolder, fileSuffix = '', workdrive
   return router;
 }
 
-// The agent's inspection video on a report: the assigned agent, the creator or an admin.
+// The agent's inspection video on a report: the assigned agent (the creator while unassigned) or an admin.
 export default createVideoRoutes({
   blobFolder: 'videos',
   crmField: 'agent',
   async load(req) {
     const report = await store.getReport(req.params.id);
     if (!report) throw new HttpError(404, 'Report not found');
-    const allowed = req.user.role === 'admin' || [report.AssignedAgent, report.CreatedBy].includes(req.user.id);
+    const allowed = req.user.role === 'admin' || isReportAgent(report, req.user.id);
     if (!allowed) throw new HttpError(403, 'Only the assigned agent or an admin can add the video');
     return { report, current: { url: report.VideoURL, fileId: report.VideoFileID } };
   },

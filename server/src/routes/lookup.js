@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { AWB_PATTERN, crmProduct } from '../config/constants.js';
-import { lookupAwb, addCustomer } from '../services/lookup.js';
+import { lookupAwb, addCustomer, crmOptions } from '../services/lookup.js';
 import { store } from '../services/store/index.js';
 import { asyncHandler, HttpError } from '../middleware/errors.js';
 
@@ -35,7 +35,18 @@ const customerSchema = z.object({
   customerPhone: z.string().trim().regex(/^\+?[0-9 -]{7,15}$/, 'Enter a valid phone number').or(z.literal('')).default(''),
   serialNumber: z.string().trim().max(100).default(''),
   productName: z.string().trim().min(1, 'Product is required').max(100),
+  // What the customer reported (all optional). Saved on the Mustangg_Issue record only.
+  reportedIssue: z.string().trim().max(2000, 'Customer reported issue: at most 2000 characters').default(''),
+  issueCategory: z.string().trim().max(255).default(''),
+  issueSubCategory: z.string().trim().max(255).default(''),
+  resolutionMethod: z.string().trim().max(255).default(''),
 });
+
+// GET /api/lookup/crm-options -> the dropdown choices for the "add customer" form.
+router.get('/crm-options', asyncHandler(async (req, res) => {
+  if (!['agent', 'admin'].includes(req.user.role)) throw new HttpError(403, 'Only agents and admins can add a customer');
+  res.json(await crmOptions());
+}));
 
 router.post('/customer', asyncHandler(async (req, res) => {
   if (!['agent', 'admin'].includes(req.user.role)) throw new HttpError(403, 'Only agents and admins can add a customer');

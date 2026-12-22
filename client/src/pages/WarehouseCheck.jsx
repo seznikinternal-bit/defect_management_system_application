@@ -3,6 +3,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import VideoCard from '../components/VideoCard.jsx';
+import SeznikNotes from '../components/SeznikNotes.jsx';
 import { VerdictBadge } from './Warehouse.jsx';
 import { formatDateTime, PRODUCT_LABELS } from '../utils/format.js';
 import { missingSteps } from '../utils/progress.js';
@@ -184,6 +185,8 @@ export default function WarehouseCheck() {
           {check?.IssueValid ? ' You can still correct the saved check below.' : " It can't be checked here."}
         </div>
       )}
+
+      <SeznikNotes notes={data.seznik} />
 
       <div className="pune-wrap">
         <section className="card">

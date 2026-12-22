@@ -39,6 +39,55 @@ export async function findByAwb(awb) {
     customerPhone: readField(record, fields.customerPhone),
     productName: readField(record, fields.productName),
     serialNumber: readField(record, fields.serialNumber),
+    // What the customer reported, when it was saved on this record (customers added from the app).
+    reportedIssue: readField(record, fields.chatSupportRemarks),
+    issueCategory: readField(record, fields.customerIssueCategory),
+    issueSubCategory: readField(record, fields.customerIssueSubCategory),
+    resolutionMethod: readField(record, fields.resolutionMethod),
+  };
+}
+
+// The dropdown values chat support uses in Seznik_Automation (issue category, sub category,
+// resolution method), so the "add customer" form offers the same choices. Read-only.
+// Returns null when the Seznik module is turned off.
+export async function seznikPicklists() {
+  const { module, fields } = config.zoho.crm.seznik;
+  if (!module) return null;
+  const res = await zohoRequest({ method: 'GET', url: `${crmBase()}/settings/fields`, params: { module } });
+  const byName = new Map((res.data?.fields || []).map((f) => [f.api_name, f]));
+  const values = (key) => (byName.get(fields[key])?.pick_list_values || [])
+    .map((p) => String(p.display_value ?? p.actual_value ?? '').trim())
+    .filter((v) => v && v !== '-None-' && !/^Option \d+$/i.test(v));
+  return { issueCategory: values('issueCategory'), issueSubCategory: values('issueSubCategory'), resolutionMethod: values('resolutionMethod') };
+}
+
+// Reads an AWB from the Seznik_Automation module (read-only: this app never writes there).
+// Returns { customerName, customerPhone, productName, reportedIssue, issueCategory,
+// issueSubCategory, resolutionMethod, crmRecordId } or null (also when the module is turned off).
+export async function findSeznikByAwb(awb) {
+  const { module, fields } = config.zoho.crm.seznik;
+  if (!module) return null;
+  const safe = String(awb).replace(/[(),\\]/g, '');
+  const res = await zohoRequest({
+    method: 'GET',
+    url: `${crmBase()}/${module}/search`,
+    params: { criteria: `(${fields.awb}:equals:${safe})` },
+  });
+  const record = res.status === 204 ? null : res.data?.data?.[0];
+  if (!record) return null;
+  const value = (key) => {
+    const v = readField(record, fields[key]).trim();
+    return v === '-None-' ? '' : v;
+  };
+  return {
+    crmRecordId: record.id,
+    customerName: value('customerName'),
+    customerPhone: value('customerPhone'),
+    productName: value('productName'),
+    reportedIssue: value('reportedIssue'),
+    issueCategory: value('issueCategory'),
+    issueSubCategory: value('issueSubCategory'),
+    resolutionMethod: value('resolutionMethod'),
   };
 }
 
@@ -46,7 +95,7 @@ export async function findByAwb(awb) {
 // Saved: Name (the module's required field = customer name), AWB, DT number, serial number and
 // the Product (a lookup to the CRM Products module, matched by name).
 // Returns the same details as findByAwb. Throws a 409 if the AWB is already in the CRM.
-export async function createCustomer({ awb, customerName, customerPhone, serialNumber, productName }) {
+export async function createCustomer({ awb, customerName, customerPhone, serialNumber, productName, reportedIssue, issueCategory, issueSubCategory, resolutionMethod }) {
   assertCrmConfigured();
   const { module, fields } = config.zoho.crm;
   if (await findByAwb(awb)) {
@@ -71,11 +120,19 @@ export async function createCustomer({ awb, customerName, customerPhone, serialN
   const record = { Name: customerName, [fields.awb]: awb, [fields.productName]: { id: product.id } };
   if (customerPhone) record[fields.customerPhone] = customerPhone;
   if (serialNumber) record[fields.serialNumber] = serialNumber;
+  // What the customer reported (all optional, saved only when filled in).
+  if (reportedIssue) record[fields.chatSupportRemarks] = reportedIssue;
+  if (issueCategory) record[fields.customerIssueCategory] = issueCategory;
+  if (issueSubCategory) record[fields.customerIssueSubCategory] = issueSubCategory;
+  if (resolutionMethod) record[fields.resolutionMethod] = resolutionMethod;
 
   const res = await zohoRequest({ method: 'POST', url: `${crmBase()}/${module}`, data: { data: [record] } });
   const result = res.data?.data?.[0];
   if (result?.status !== 'success') throw new Error(`CRM did not save the customer: ${JSON.stringify(result || res.data)}`);
-  return { crmRecordId: result.details?.id, customerName, customerPhone: customerPhone || '', productName, serialNumber: serialNumber || '' };
+  return {
+    crmRecordId: result.details?.id, customerName, customerPhone: customerPhone || '', productName, serialNumber: serialNumber || '',
+    reportedIssue: reportedIssue || '', issueCategory: issueCategory || '', issueSubCategory: issueSubCategory || '', resolutionMethod: resolutionMethod || '',
+  };
 }
 
 // Writes a video link onto the CRM record of an AWB. which: 'agent' -> Video_1_Link,

@@ -95,6 +95,11 @@ export const ROLES = ['admin', 'agent', 'warehouse'];
 // Label sizes the app can print (Step 9).
 export const LABEL_SIZES = ['50x50', '50x30'];
 
+// The agent a report belongs to: the assigned agent; the creator only while nobody is assigned.
+// After an admin reassigns it, the creator no longer sees or works on it.
+export const reportAgent = (report) => report.AssignedAgent || report.CreatedBy;
+export const isReportAgent = (report, userId) => reportAgent(report) === userId;
+
 // Agent dashboard rule (decided by the business): a report counts as Completed only when it is
 // fully documented — handled (Attended / Sent to Warehouse), issue report saved and video uploaded.
 export function issueReportComplete(report) {

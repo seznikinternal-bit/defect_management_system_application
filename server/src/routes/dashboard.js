@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { store } from '../services/store/index.js';
 import { listPeople } from '../services/accounts/index.js';
 import { z } from 'zod';
-import { PRODUCT_TYPES, PRODUCT_MODELS, STATUSES, matchModel, missingSteps } from '../config/constants.js';
+import { PRODUCT_TYPES, PRODUCT_MODELS, STATUSES, matchModel, missingSteps, isReportAgent } from '../config/constants.js';
 import { asyncHandler } from '../middleware/errors.js';
 import { requireRole } from '../middleware/auth.js';
 import { dayKey, todayKey } from '../utils/dates.js';
@@ -31,8 +31,8 @@ function summarize(rows, today) {
 // GET /api/dashboard/summary -> overall + per-product counts
 router.get('/summary', asyncHandler(async (req, res) => {
   let rows = await store.listReports();
-  // Agents see only their own numbers (reports assigned to or created by them); admins see all.
-  if (req.user.role === 'agent') rows = rows.filter((r) => r.AssignedAgent === req.user.id || r.CreatedBy === req.user.id);
+  // Agents see only their own numbers (assigned to them, or created by them while unassigned); admins see all.
+  if (req.user.role === 'agent') rows = rows.filter((r) => isReportAgent(r, req.user.id));
   const today = todayKey();
   const withCategories = (list) => {
     const categories = {};
