@@ -11,7 +11,7 @@ import StatusBadge from '../components/StatusBadge.jsx';
 import SeznikNotes from '../components/SeznikNotes.jsx';
 import Icon from '../components/Icon.jsx';
 import { PRODUCT_LABELS, formatDateTime } from '../utils/format.js';
-import { matchModel, sectionOf } from '../utils/products.js';
+import { matchModel, sectionOf, serialMismatch } from '../utils/products.js';
 
 const EMPTY = { customerName: '', customerPhone: '', productName: '', serialNumber: '' };
 // The "Customer not in the CRM?" form. The last four are what the customer reported (optional).
@@ -243,6 +243,8 @@ export default function NewReport() {
   const wrongProduct = !!lookup?.details && !matchModel(appConfig?.productFamilies, type, crmProduct);
   const otherSection = wrongProduct ? sectionOf(appConfig?.productFamilies, crmProduct) : null;
   // The product dropdown: the families, plus the exact CRM product when it's a variant (e.g. "CVC – Mustangg Motor").
+  // A serial number of another product family (e.g. an SK20 Stark serial on a Mustangg product).
+  const serialWarning = serialMismatch(appConfig?.productFamilies, type, form.productName, form.serialNumber, PRODUCT_LABELS[type]);
   const productOptions = form.productName && !models.includes(form.productName) ? [form.productName, ...models] : models;
 
   return (
@@ -407,6 +409,7 @@ export default function NewReport() {
                   <Icon name="camera" size={14} /> Scan
                 </button>
               </span>
+              {(serialWarning || fieldErrors.serialNumber) && <span className="field-error">{serialWarning || fieldErrors.serialNumber}</span>}
             </label>
             <label>Product *
               <select value={form.productName} onChange={set('productName')}>
@@ -427,11 +430,11 @@ export default function NewReport() {
           <div className="form-footer">
             <button type="button" className="btn-link" onClick={backToScan}><Icon name="chevron-left" /> Back to previous</button>
             {onlyInSeznik ? (
-              <button className="btn primary" disabled={crmBusy || !form.productName || !form.customerName.trim()}>
+              <button className="btn primary" disabled={crmBusy || !form.productName || !form.customerName.trim() || !!serialWarning}>
                 <Icon name="check" /> {crmBusy ? 'Saving and creating report…' : 'Save to Mustangg_Issue & create report'}
               </button>
             ) : (
-              <button className="btn primary" disabled={busy || !form.productName}>
+              <button className="btn primary" disabled={busy || !form.productName || !!serialWarning}>
                 <Icon name="check" /> {busy ? 'Saving…' : 'Create report'}
               </button>
             )}

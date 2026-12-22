@@ -11,7 +11,6 @@ import { config } from '../config/env.js';
 import { nowStamp } from '../utils/dates.js';
 import { isReportAgent } from '../config/constants.js';
 
-const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
 const BLOB_ACCESS = process.env.BLOB_ACCESS || 'private';
 
 // Step 8 — two ways to get a video to the server:
@@ -55,7 +54,7 @@ export function createVideoRoutes({ load, blobFolder, fileSuffix = '', workdrive
   // 1. Direct upload (raw video bytes in the body).
   router.post(
     '/:id/video',
-    express.raw({ type: ['video/*', 'application/octet-stream'], limit: '250mb' }),
+    express.raw({ type: ['video/*', 'application/octet-stream'], limit: '2gb' }), // local PC only; effectively no size limit
     asyncHandler(async (req, res) => {
       const { report, current } = await load(req);
       if (!Buffer.isBuffer(req.body) || req.body.length < 1000) throw new HttpError(400, 'No video received');
@@ -75,7 +74,7 @@ export function createVideoRoutes({ load, blobFolder, fileSuffix = '', workdrive
         if (!pathname.startsWith(prefix)) throw new HttpError(400, 'Invalid upload path');
         return {
           allowedContentTypes: ['video/*'],
-          maximumSizeInBytes: MAX_VIDEO_BYTES,
+          // No size or length limit of our own.
           addRandomSuffix: true,
           validUntil: Date.now() + 15 * 60 * 1000,
         };

@@ -809,3 +809,19 @@ a.badge:hover { filter: brightness(.95); text-decoration: underline; }
 
 .form-sub { margin: 0.4rem 0 0.7rem; font-size: 1rem; }
 
+
+/* Report page: serial-number block and the "camera not available" panel */
+.icon-btn.inline { position: static; vertical-align: middle; margin-left: 0.2rem; }
+.serial-edit { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.serial-edit label { font-weight: 600; }
+.serial-edit .req { color: var(--error); }
+.serial-edit-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin: 0.8rem 0 0.4rem; }
+.serial-edit-actions .btn { justify-content: center; width: 100%; }
+.serial-edit .serial-scanner { margin-top: 0.8rem; }
+.camera-off { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.9rem 1rem; border: 1px solid rgba(176, 112, 18, 0.25); border-radius: var(--radius); background: var(--warn-bg); color: var(--warn); }
+.camera-off svg { flex: none; margin-top: 0.1rem; }
+.camera-off strong { display: block; font-size: 1rem; }
+.camera-off p { margin: 0.25rem 0 0; font-size: 0.9rem; }
+.camera-off-actions { margin-top: 0.8rem; }
+.camera-off-actions .btn { width: 100%; justify-content: center; }
+.camera-off-close { text-align: center; margin-top: 0.4rem; }

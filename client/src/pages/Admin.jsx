@@ -7,7 +7,7 @@ import DateFilter, { presetRange } from '../components/DateFilter.jsx';
 import { formatDateTime, PRODUCT_LABELS } from '../utils/format.js';
 
 // Admin section: which products are tested and by whom, which issues come up most,
-// and new issues (reported as "Other Issues" / "VC Other Issues").
+// and new issues (reported as "Other Issues" / "Other Issue").
 // "Tested" = a report was created in the period; the tester is the assigned agent.
 
 const TABS = [
@@ -166,7 +166,7 @@ function Issues({ data, type }) {
     <>
       <section className="card">
         <h2>New issues ({newIssues.length})</h2>
-        <p className="muted small">Reported as “Other Issues” / “VC Other Issues”: problems outside the known list. Review them; if one keeps coming, it may need its own category.</p>
+        <p className="muted small">Reported as “Other Issues” / “Other Issue”: problems outside the known list. Review them; if one keeps coming, it may need its own category.</p>
         {newIssues.length === 0 ? <p className="muted small">No new issues in this period.</p> : <ReportList reports={newIssues} />}
       </section>
 

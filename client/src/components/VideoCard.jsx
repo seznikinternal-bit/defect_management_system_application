@@ -4,7 +4,8 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { formatDateTime } from '../utils/format.js';
 import { cameraErrorMessage, countCameras, defaultFacing, deviceIdOf, facingOf, openCameraStream } from '../utils/camera.js';
 
-const MAX_SECONDS = 90;
+// Seconds as m:ss, e.g. 245 -> "4:05".
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`;
 const MIME_CHOICES = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
 
 function pickMime() {
@@ -20,16 +21,6 @@ async function openWithAudio(opts) {
     if (!['NotFoundError', 'NotReadableError', 'OverconstrainedError'].includes(err.name)) throw err;
     return { stream: await openCameraStream({ ...opts, audio: false }), withAudio: false };
   }
-}
-
-function videoDuration(blob) {
-  return new Promise((resolve) => {
-    const v = document.createElement('video');
-    v.preload = 'metadata';
-    v.onloadedmetadata = () => { URL.revokeObjectURL(v.src); resolve(v.duration); };
-    v.onerror = () => resolve(NaN);
-    v.src = URL.createObjectURL(blob);
-  });
 }
 
 // Uploads with progress (fetch has no upload progress).
@@ -79,7 +70,7 @@ async function uploadViaBlob(base, blobPath, blob, access, onProgress) {
   return body;
 }
 
-// Step 8: open camera (switchable), record up to 90 s, preview / retake, upload to Zoho WorkDrive.
+// Step 8: open camera (switchable), record (no time limit), preview / retake, upload to Zoho WorkDrive.
 // By default it handles the agent's video on a report; the warehouse passes its own
 // upload address (apiBase), Blob folder, current video and title.
 export default function VideoCard({
@@ -89,7 +80,7 @@ export default function VideoCard({
   blobFolder = 'videos',
   videoURL = report.VideoURL,
   videoUploadedAt = report.VideoUploadedAt,
-  title = `Video (up to ${MAX_SECONDS} seconds)`,
+  title = 'Video',
   embedded = false, // true: shown inside another card (no card of its own, smaller heading)
   // Deferred mode (the agent's report page): no Upload button here. The page's Submit button
   // uploads the waiting video by calling uploadRef.current(), and onPendingChange(true|false)
@@ -211,7 +202,6 @@ export default function VideoCard({
     timerRef.current = setInterval(() => {
       const s = Math.floor((Date.now() - startedAt) / 1000);
       setSeconds(s);
-      if (s >= MAX_SECONDS) stopRecording();
     }, 250);
   };
 
@@ -228,10 +218,6 @@ export default function VideoCard({
     setError('');
     setMessage('');
     if (!file.type.startsWith('video/')) return setError('Please choose a video file.');
-    const duration = await videoDuration(file);
-    if (duration > MAX_SECONDS + 0.5) {
-      return setError(`This video is ${Math.round(duration)} seconds long. The limit is ${MAX_SECONDS} seconds.`);
-    }
     stopStream();
     blobRef.current = file;
     setPreviewUrl((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(file); });
@@ -280,7 +266,6 @@ export default function VideoCard({
   const pending = Boolean(previewUrl) && ['preview', 'uploading', 'processing'].includes(mode);
   useEffect(() => { onPendingChange?.(pending); }, [pending]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const remaining = MAX_SECONDS - seconds;
   const live = mode === 'ready' || mode === 'recording';
   const sideLabel = facing === 'user' ? 'Front camera' : 'Back camera';
 
@@ -310,7 +295,7 @@ export default function VideoCard({
           </div>
           {mode === 'recording' && (
             <div className="rec-bar">
-              <span className="rec-dot" /> Recording {seconds}s · {remaining}s left
+              <span className="rec-dot" /> Recording {clock(seconds)}
               <button className="btn primary small" onClick={stopRecording}>Stop</button>
             </div>
           )}

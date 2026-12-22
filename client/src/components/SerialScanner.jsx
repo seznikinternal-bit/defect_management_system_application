@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { cameraErrorMessage, defaultFacing, openCameraStream } from '../utils/camera.js';
 import { readSerial } from '../utils/serialOcr.js';
+import { successFeedback } from '../utils/feedback.js';
 import Icon from './Icon.jsx';
 
 // The box the S/N line goes in (share of the picture's width / height). Only this part is read.
 const BOX = { width: 0.86, height: 0.28 };
+const MAX_TRIES = 6; // automatic reads before it stops and waits for "Scan again"
 
 // The agent drags a finger (or the mouse) around the S/N line on the photo; onBox gets that
 // box in the photo's own pixels.
@@ -52,7 +54,7 @@ export default function SerialScanner({ onDetected, onClose }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const fileRef = useRef(null);
-  const [cameraError, setCameraError] = useState('');
+  const [cameraError, setCameraError] = useState(null); // { title, text } when the camera can't be used
   const [reading, setReading] = useState(false);
   const [result, setResult] = useState(null); // { serial, text }
   const [value, setValue] = useState('');
@@ -62,6 +64,9 @@ export default function SerialScanner({ onDetected, onClose }) {
   // The last picture read (photo or frozen camera frame), for "draw a box".
   const [picture, setPicture] = useState(null); // { source, url, width }
   const [drawing, setDrawing] = useState(false);
+  const [ready, setReady] = useState(false); // the camera is showing a picture
+  const [attempt, setAttempt] = useState(0); // automatic reads tried so far
+  const [gaveUp, setGaveUp] = useState(false); // automatic reading stopped without a serial
 
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -70,7 +75,7 @@ export default function SerialScanner({ onDetected, onClose }) {
 
   const startCamera = async () => {
     if (!window.isSecureContext) {
-      setCameraError('The camera needs a secure (https) connection. Choose a photo instead, or type the serial number.');
+      setCameraError({ title: 'Camera not available', text: 'The camera needs a secure (https) connection. Choose a photo instead, or type the serial number.' });
       return;
     }
     try {
@@ -88,8 +93,15 @@ export default function SerialScanner({ onDetected, onClose }) {
       }
       videoRef.current.srcObject = stream;
       await videoRef.current.play().catch(() => {});
+      setReady(true);
     } catch (err) {
-      setCameraError(`${cameraErrorMessage(err).replace(', or choose a video file instead', '')} You can choose a photo instead.`);
+      const none = err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError';
+      setCameraError({
+        title: none ? 'No camera detected' : 'Camera not available',
+        text: none
+          ? 'Please connect a camera or make sure browser camera permissions are enabled on your device.'
+          : `${cameraErrorMessage(err).replace(', or choose a video file instead', '')} You can choose a photo instead.`,
+      });
     }
   };
 
@@ -125,6 +137,7 @@ export default function SerialScanner({ onDetected, onClose }) {
       const res = await readSerial(source, rect, mode);
       setResult(res);
       setValue(res.serial);
+      if (res.serial) successFeedback(); // also for a chosen photo or a drawn box
       setDrawing(!res.serial && mode !== 'box'); // missed: let the agent point at the serial
     } catch (err) {
       setError(`Couldn't read the photo: ${err.message || err}`);
@@ -133,19 +146,44 @@ export default function SerialScanner({ onDetected, onClose }) {
     }
   };
 
-  // Photo from the live camera: the frame is frozen, then only the box in the middle is read.
-  const capture = () => {
-    const video = videoRef.current;
-    if (!video?.videoWidth) return;
-    const frame = document.createElement('canvas');
-    frame.width = video.videoWidth;
-    frame.height = video.videoHeight;
-    frame.getContext('2d').drawImage(video, 0, 0);
-    setPicture({ source: frame, url: frame.toDataURL('image/jpeg', 0.9), width: frame.width });
-    const sw = Math.round(frame.width * BOX.width);
-    const sh = Math.round(frame.height * BOX.height);
-    read(frame, { x: Math.round((frame.width - sw) / 2), y: Math.round((frame.height - sh) / 2), w: sw, h: sh }, 'scan');
-  };
+  // Automatic scan: shortly after the camera opens (and then every few seconds) the box in the
+  // middle of the live picture is read. It stops once a serial is found, after MAX_TRIES misses,
+  // or on an error, so the OCR service isn't hit endlessly.
+  useEffect(() => {
+    if (!ready || result || drawing || gaveUp || cameraError) return undefined;
+    const timer = setTimeout(async () => {
+      const video = videoRef.current;
+      if (!video?.videoWidth) { setAttempt((a) => a + 1); return; }
+      const frame = document.createElement('canvas');
+      frame.width = video.videoWidth;
+      frame.height = video.videoHeight;
+      frame.getContext('2d').drawImage(video, 0, 0);
+      const sw = Math.round(frame.width * BOX.width);
+      const sh = Math.round(frame.height * BOX.height);
+      setReading(true);
+      try {
+        const res = await readSerial(frame, { x: Math.round((frame.width - sw) / 2), y: Math.round((frame.height - sh) / 2), w: sw, h: sh }, 'scan');
+        if (res.serial) {
+          setPicture({ source: frame, url: frame.toDataURL('image/jpeg', 0.9), width: frame.width });
+          setResult(res);
+          setValue(res.serial);
+          successFeedback();
+        } else if (attempt + 1 >= MAX_TRIES) {
+          setGaveUp(true);
+        } else {
+          setAttempt((a) => a + 1);
+        }
+      } catch (err) {
+        setError(`Couldn't read the label: ${err.message || err}`);
+        setGaveUp(true);
+      } finally {
+        setReading(false);
+      }
+    }, attempt === 0 ? 2500 : 3000);
+    return () => clearTimeout(timer);
+  }, [ready, result, drawing, gaveUp, cameraError, attempt]);
+
+  const scanAgain = () => { setError(''); setAttempt(0); setGaveUp(false); };
 
   // Photo from the gallery (or the phone's own camera app): the whole picture.
   const onFile = (e) => {
@@ -164,7 +202,7 @@ export default function SerialScanner({ onDetected, onClose }) {
 
   const showingResult = Boolean(result) && !drawing && !reading;
   const onBox = (rect) => read(picture.source, rect, 'box');
-  const retry = () => { setResult(null); setValue(''); setError(''); setDrawing(false); };
+  const retry = () => { setResult(null); setValue(''); setError(''); setDrawing(false); setAttempt(0); setGaveUp(false); };
   const use = () => {
     const serial = value.trim().toUpperCase();
     if (!serial) return;
@@ -177,7 +215,13 @@ export default function SerialScanner({ onDetected, onClose }) {
       {/* Kept mounted (only hidden) while a result shows, so "Try again" keeps the live camera. */}
       <div hidden={!!result || drawing}>
         {cameraError ? (
-          <div className="alert warn">{cameraError}</div>
+          <div className="camera-off">
+            <Icon name="camera-off" size={26} />
+            <div>
+              <strong>{cameraError.title}</strong>
+              <p>{cameraError.text}</p>
+            </div>
+          </div>
         ) : (
           <div className="live-wrap">
             <video ref={videoRef} muted playsInline />
@@ -197,14 +241,19 @@ export default function SerialScanner({ onDetected, onClose }) {
             <span className="small">{Number(zoom.value).toFixed(1)}×</span>
           </label>
         )}
-        {!cameraError && <p className="muted small">Fit the <strong>S/N</strong> line inside the box{zoom ? ' (use Zoom to make it bigger)' : ''}, hold steady, then press Read serial.</p>}
-        <div className="actions">
-          {!cameraError && (
-            <button type="button" className="btn primary" onClick={capture} disabled={reading}>
-              {reading ? 'Reading…' : '📸 Read serial'}
-            </button>
-          )}
-          <button type="button" className="btn ghost" onClick={() => fileRef.current?.click()} disabled={reading}>Choose photo</button>
+        {!cameraError && (
+          <p className="muted small">
+            {reading ? 'Reading the label…'
+              : gaveUp ? "Couldn't read it automatically. Move closer or add light, then scan again, or choose a photo."
+                : ready ? <>Fit the <strong>S/N</strong> line inside the box{zoom ? ' (use Zoom to make it bigger)' : ''} and hold steady. It reads automatically.</>
+                  : 'Starting the camera…'}
+          </p>
+        )}
+        <div className={cameraError ? 'camera-off-actions' : 'actions'}>
+          {!cameraError && gaveUp && <button type="button" className="btn primary" onClick={scanAgain}><Icon name="refresh" /> Scan again</button>}
+          <button type="button" className="btn ghost" onClick={() => fileRef.current?.click()} disabled={reading}>
+            {cameraError ? <><Icon name="image" /> Choose photo from gallery</> : 'Choose photo'}
+          </button>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFile} />
         </div>
       </div>
@@ -254,7 +303,7 @@ export default function SerialScanner({ onDetected, onClose }) {
       {error && <div className="alert error">{error}</div>}
       {/* With a result showing, Close sits in the result's own button row. */}
       {!showingResult && (
-        <div className="actions">
+        <div className={cameraError && !drawing ? 'camera-off-close' : 'actions'}>
           {drawing && <button type="button" className="btn ghost" onClick={retry}>Back</button>}
           <button type="button" className="btn ghost" onClick={() => { stopCamera(); onClose(); }}>Close</button>
         </div>

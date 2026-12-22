@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { store } from '../services/store/index.js';
 import { accounts } from '../services/accounts/index.js';
-import { PRODUCT_TYPES, STATUSES, DEFAULT_STATUS, COMPLETED_STATUSES, ISSUE_CATEGORIES, AWB_PATTERN, LABEL_SIZES, WAREHOUSE_STATUS, warehouseBlockers, PRODUCT_MODELS, matchModel, sectionOf, isReportAgent } from '../config/constants.js';
+import { PRODUCT_TYPES, STATUSES, DEFAULT_STATUS, COMPLETED_STATUSES, ISSUE_CATEGORIES, AWB_PATTERN, LABEL_SIZES, WAREHOUSE_STATUS, warehouseBlockers, PRODUCT_MODELS, matchModel, sectionOf, serialMismatch, isReportAgent } from '../config/constants.js';
 import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { requireRole } from '../middleware/auth.js';
 import { newId, nowStamp } from '../utils/ids.js';
@@ -188,6 +188,8 @@ router.patch('/:id/serial', staffOnly, asyncHandler(async (req, res) => {
     throw new HttpError(403, 'Only the agent of this report or an admin can change its serial number');
   }
   if (serialNumber === (report.SerialNumber || '')) return res.json({ report, crm: { status: 'unchanged' } });
+  const wrongSerial = serialMismatch(report.ProductType, report.ProductName, serialNumber);
+  if (wrongSerial) throw new HttpError(400, wrongSerial);
 
   const updated = await store.updateReport(report.ReportID, { SerialNumber: serialNumber, UpdatedAt: nowStamp() });
   let crmResult;
@@ -238,6 +240,8 @@ router.post('/', staffOnly, asyncHandler(async (req, res) => {
       : `"${input.productName}" is not a ${section} product. Under ${section} you can only create reports for: ${PRODUCT_MODELS[input.productType].join(', ')}.`);
   }
   // The full product name is kept (e.g. "CVC – Mustangg Motor"); the family is worked out from it.
+  const wrongSerial = serialMismatch(input.productType, input.productName, input.serialNumber);
+  if (wrongSerial) throw new HttpError(400, wrongSerial);
 
   if (!input.allowDuplicate) {
     const open = (await store.findReportsByAwb(input.awb)).filter((r) => !COMPLETED_STATUSES.includes(r.HandlingStatus));

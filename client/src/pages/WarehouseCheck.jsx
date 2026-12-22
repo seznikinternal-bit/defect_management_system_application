@@ -254,7 +254,7 @@ export default function WarehouseCheck() {
               // '' (not undefined), otherwise VideoCard falls back to the agent's video.
               videoURL={check?.VideoURL || ''}
               videoUploadedAt={check?.VideoUploadedAt || ''}
-              title="Warehouse video (up to 90 seconds)"
+              title="Warehouse video"
               onUploaded={setCheck}
             />
           ) : check?.VideoURL ? (

@@ -8,10 +8,10 @@ export const PRODUCT_TYPES = {
 // CONTAINS the family's `match` word (any case), e.g. "Mustangg Motor", "CVC- Stark Battery
 // Only". Reports keep the full CRM product name; dashboards and filters group by family.
 export const PRODUCT_FAMILIES = {
-  printer: [{ name: 'DEV Printer', match: 'dev printer' }],
+  printer: [{ name: 'DEV Printer', match: 'dev printer', serialPrefix: 'DV20' }],
   vacuum: [
-    { name: 'CVC – Mustangg', match: 'mustang' }, // also covers the "Mustangg" spelling
-    { name: 'CVC – Stark', match: 'stark' },
+    { name: 'CVC – Mustangg', match: 'mustang', serialPrefix: 'MG20' }, // also covers the "Mustangg" spelling
+    { name: 'CVC – Stark', match: 'stark', serialPrefix: 'SK20' },
   ],
 };
 
@@ -34,6 +34,22 @@ export function matchModel(type, name) {
   const key = modelKey(name);
   if (!key) return null;
   return (PRODUCT_FAMILIES[type] || []).find((f) => key.includes(modelKey(f.match)))?.name || null;
+}
+
+// Serial numbers start with a family code (MG20 Mustangg, SK20 Stark, DV20 DEV Printer).
+// Returns a message when the serial belongs to another family than the product (or section),
+// '' when it fits or the code is not a known one. Same rule as client/src/utils/products.js.
+export function serialMismatch(type, productName, serial) {
+  const prefix = String(serial || '').trim().toUpperCase().slice(0, 4);
+  if (!prefix) return '';
+  for (const [section, families] of Object.entries(PRODUCT_FAMILIES)) {
+    const owner = families.find((f) => f.serialPrefix === prefix);
+    if (!owner) continue;
+    if (section !== type) return `This is a ${owner.name} serial number (${prefix}). It does not belong in ${PRODUCT_TYPES[type].label}.`;
+    const own = matchModel(type, productName);
+    if (own && own !== owner.name) return `This is a ${owner.name} serial number (${prefix}), but the product is ${own}.`;
+  }
+  return '';
 }
 
 // The exact CRM product name for "Add customer to CRM", or null if it isn't offered.
@@ -69,22 +85,24 @@ export const ISSUE_CATEGORIES = {
     'Other Issues',
   ],
   vacuum: [
-    'Leakage/Breakage Issues',
-    'Spark/Electrical Issues',
-    'Battery Issues',
-    'Charging Issues',
-    'Motor Issues',
-    'Suction/Performance Issues',
-    'VC Query/General Questions',
-    'VC Demo/Help/Assistance Required',
-    'VC Missing Items',
-    'VC Other Issues',
+    'Battery Issue',
+    'Charging Issue',
+    'Power / Not Starting Issue',
+    'Motor Issue',
+    'Suction / Performance Issue',
+    'Airflow / Blowing Issue',
+    'Leakage / Breakage Issue',
+    'Demo / Assistance Required',
+    'General Query',
+    'Other Issue',
+    'Duplicate Product',
   ],
 };
 
 // "New issues" = problems outside the known list, reported under these categories.
 // Admins review them (and may turn a recurring one into a proper category).
-export const NEW_ISSUE_CATEGORIES = ['Other Issues', 'VC Other Issues'];
+// ('VC Other Issues' is the earlier vacuum name; older reports still carry it.)
+export const NEW_ISSUE_CATEGORIES = ['Other Issues', 'Other Issue', 'VC Other Issues'];
 
 // AWB rule until the real courier formats are known: 6–25 letters/digits.
 export const AWB_PATTERN = /^[A-Za-z0-9]{6,25}$/;

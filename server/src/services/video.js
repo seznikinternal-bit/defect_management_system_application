@@ -5,7 +5,6 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import ffmpegPath from 'ffmpeg-static';
 
-export const MAX_SECONDS = 90;
 // The OS temp folder: works on Windows and on Vercel (where only /tmp is writable).
 const TMP_DIR = path.join(os.tmpdir(), 'ops-videos');
 
@@ -27,7 +26,7 @@ function runFfmpeg(args) {
   });
 }
 
-// Produces an MP4 capped at 90 seconds. Returns the MP4 bytes.
+// Produces an MP4 (no length limit). Returns the MP4 bytes.
 // - MP4 input (most phones/Chrome): video is copied as-is, only audio is made AAC.
 //   This takes seconds, which matters on Vercel's time limits.
 // - Anything else (WebM, MOV…): full conversion to H.264 + AAC.
@@ -45,7 +44,6 @@ export async function toMp4(inputBuffer, contentType = '') {
     await fs.writeFile(inFile, inputBuffer);
     await runFfmpeg([
       '-y', '-i', inFile,
-      '-t', String(MAX_SECONDS),
       ...videoArgs,
       '-c:a', 'aac', '-b:a', '96k',
       '-movflags', '+faststart',

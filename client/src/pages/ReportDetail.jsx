@@ -10,6 +10,8 @@ import LabelCard from '../components/LabelCard.jsx';
 import SeznikNotes from '../components/SeznikNotes.jsx';
 import { VerdictBadge } from './Warehouse.jsx';
 import { formatDateTime, PRODUCT_LABELS } from '../utils/format.js';
+import { matchModel, serialMismatch } from '../utils/products.js';
+import Icon from '../components/Icon.jsx';
 
 import { missingSteps } from '../utils/progress.js';
 
@@ -165,6 +167,9 @@ function SerialNumberField({ report, canEdit, onSaved }) {
   const [error, setError] = useState('');
   const [note, setNote] = useState(null); // { tone, text }
   const [scanning, setScanning] = useState(false);
+  const { appConfig } = useAuth();
+  // A serial number of another product family (MG20 / SK20 / DV20) is refused.
+  const serialWarning = serialMismatch(appConfig?.productFamilies, report.ProductType, report.ProductName, value, PRODUCT_LABELS[report.ProductType]);
 
   const start = () => {
     setValue(report.SerialNumber || '');
@@ -191,30 +196,43 @@ function SerialNumberField({ report, canEdit, onSaved }) {
     }
   };
 
+  // Editing: its own block under the details (label, field with a tick, two buttons, camera panel).
   if (editing) {
     return (
-      <>
-        <form className="inline-form" onSubmit={save}>
-          <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus maxLength={100} placeholder="Serial number" />
-          <button type="button" className="btn ghost small" disabled={busy} onClick={() => setScanning((s) => !s)}>📷 Scan</button>
-          <button className="btn primary small" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-          <button type="button" className="btn ghost small" disabled={busy} onClick={() => { setScanning(false); setEditing(false); }}>Cancel</button>
-          {error && <div className="field-error">{error}</div>}
+      <div className="serial-edit">
+        <form onSubmit={save}>
+          <label>Serial number <span className="req">*</span>
+            <span className={`input-icon ${value.trim() && !serialWarning ? 'ok' : ''}`}>
+              <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus maxLength={100} placeholder="Serial number" />
+              {value.trim() && !serialWarning && <span className="input-check"><Icon name="check-circle" size={18} /></span>}
+            </span>
+          </label>
+          {(serialWarning || error) && <div className="field-error">{serialWarning || error}</div>}
+          <div className="serial-edit-actions">
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => setScanning((s) => !s)} aria-expanded={scanning}>
+              <Icon name="scan" /> Scan barcode / label
+            </button>
+            <button className="btn primary" disabled={busy || !!serialWarning || !value.trim()}>{busy ? 'Saving…' : 'Save Serial Number'}</button>
+          </div>
+          <button type="button" className="btn-link" disabled={busy} onClick={() => { setScanning(false); setEditing(false); }}>Cancel</button>
         </form>
         {scanning && (
           <Suspense fallback={<p className="muted small">Starting camera…</p>}>
             <SerialScanner onDetected={(s) => { setValue(s); setScanning(false); }} onClose={() => setScanning(false)} />
           </Suspense>
         )}
-      </>
+      </div>
     );
   }
   return (
-    <>
-      {report.SerialNumber || '—'}{' '}
-      {canEdit && <button type="button" className="link-btn small" onClick={start}>{report.SerialNumber ? 'Edit' : 'Add'}</button>}
-      {note && <div className={`small ${note.tone === 'warn' ? 'field-error' : 'muted'}`}>{note.text}</div>}
-    </>
+    <dl className="details">
+      <dt>Serial number</dt>
+      <dd>
+        {report.SerialNumber || '—'}{' '}
+        {canEdit && <button type="button" className="link-btn small" onClick={start}>{report.SerialNumber ? 'Edit' : 'Add'}</button>}
+        {note && <div className={`small ${note.tone === 'warn' ? 'field-error' : 'muted'}`}>{note.text}</div>}
+      </dd>
+    </dl>
   );
 }
 
@@ -226,6 +244,15 @@ export default function ReportDetail() {
   const [error, setError] = useState('');
   const [notes, setNotes] = useState('');
   const { hash } = useLocation();
+  const [copied, setCopied] = useState(false);
+  // Copy the AWB to the clipboard (shows a tick for a moment).
+  const copyAwb = async (awb) => {
+    try {
+      await navigator.clipboard.writeText(awb);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* clipboard not allowed: nothing to do */ }
+  };
   // Unsaved work, saved together by Submit report.
   const [issue, setIssue] = useState(null); // issue form values (see issueFromReport)
   const [selectedStatus, setSelectedStatus] = useState(''); // '' = keep the saved status
@@ -324,24 +351,30 @@ export default function ReportDetail() {
         <section className="card">
           <div className="product-head">
             <ProductImage type={report.ProductType} model={report.ProductName} size={56} />
-            <h2>{PRODUCT_LABELS[report.ProductType]}</h2>
+            <div className="product-head-text">
+              <h2>{matchModel(appConfig?.productFamilies, report.ProductType, report.ProductName) || PRODUCT_LABELS[report.ProductType]}</h2>
+              <p className="muted small">Product details · Report {report.ReportID}</p>
+            </div>
           </div>
           <dl className="details">
-            <dt>AWB</dt><dd>{report.AWB}</dd>
+            <dt>AWB</dt>
+            <dd>
+              {report.AWB}{' '}
+              <button type="button" className="icon-btn inline" onClick={() => copyAwb(report.AWB)} aria-label="Copy AWB number" title={copied ? 'Copied' : 'Copy AWB number'}>
+                <Icon name={copied ? 'check' : 'copy'} />
+              </button>
+            </dd>
             <dt>Customer</dt><dd>{report.CustomerName}</dd>
             <dt>Customer number</dt><dd>{report.CustomerPhone || '—'}</dd>
-            <dt>Serial number</dt>
-            <dd>
-              <SerialNumberField
-                report={report}
-                canEdit={user.role === 'admin' || (report.AssignedAgent || report.CreatedBy) === user.id}
-                onSaved={(updated) => setData((d) => ({ ...d, report: updated }))}
-              />
-            </dd>
             <dt>Product</dt><dd>{report.ProductName}</dd>
             <dt>Details from</dt><dd>{report.DetailsSource === 'crm' ? 'Zoho CRM' : 'Manual entry'}</dd>
             <dt>Created</dt><dd>{formatDateTime(report.CreatedAt)} by {agentName(report.CreatedBy)}</dd>
           </dl>
+          <SerialNumberField
+            report={report}
+            canEdit={user.role === 'admin' || (report.AssignedAgent || report.CreatedBy) === user.id}
+            onSaved={(updated) => setData((d) => ({ ...d, report: updated }))}
+          />
         </section>
 
         <section className="card">

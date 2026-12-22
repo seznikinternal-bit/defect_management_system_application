@@ -3,6 +3,7 @@ import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { cameraErrorMessage, countCameras, defaultFacing, deviceIdOf, facingOf, openCameraStream } from '../utils/camera.js';
 import { awbFromScan } from '../utils/scan.js';
+import { successFeedback } from '../utils/feedback.js';
 
 const SCAN_DELAY_MS = 120; // pause between read attempts (about 8 tries a second)
 const SLOW_HINT_MS = 5000; // show tips when nothing was read for this long
@@ -30,24 +31,6 @@ const SCAN_HINTS = new Map([
 // A usable scan: an AWB (6–25 letters/digits) or our label QR link (which holds the AWB).
 // Anything else (a product QR, a phone number barcode…) is skipped and scanning goes on.
 const isAwbCode = (text) => /^[A-Za-z0-9]{6,25}$/.test(awbFromScan(text));
-
-// Short beep + vibration when a code is read. Both are best effort (not every device allows them).
-function successFeedback() {
-  try { navigator.vibrate?.(80); } catch { /* not supported */ }
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.frequency.value = 1200;
-    gain.gain.value = 0.15;
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.12);
-    osc.onended = () => ctx.close();
-  } catch { /* no sound */ }
-}
 
 // Reads a barcode/QR code from the device camera and calls onDetected(text) once.
 // Phones start on the back camera, laptops on the front camera; "Switch camera" flips it.
