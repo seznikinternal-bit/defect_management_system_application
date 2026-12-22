@@ -26,6 +26,12 @@ const notesFrom = (record) => (record && Object.values(notesOf(record)).some(Boo
 export async function addCustomer(input) {
   if (config.lookupSource === 'zoho') {
     const saved = await crm.createCustomer(input);
+    // The report page opens right after this; Zoho's search may not see the new record yet, so
+    // hand it the notes we just saved.
+    const notes = notesFrom(saved);
+    const key = String(input.awb).toUpperCase();
+    if (notes) notesCache.set(key, { at: Date.now(), value: { found: true, ...notes }, ttl: 5 * 60_000 });
+    else notesCache.delete(key);
     return { ...saved, source: 'crm', inMustangg: true, seznik: notesFrom(saved) };
   }
   const key = String(input.awb).toUpperCase();
@@ -84,7 +90,7 @@ export async function seznikNotes(awb) {
   if (config.lookupSource !== 'zoho' || !config.zoho.crm.seznik.module) return null;
   const key = String(awb).toUpperCase();
   const hit = notesCache.get(key);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.value;
+  if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
   let value;
   try {
     const s = await crm.findSeznikByAwb(key);
@@ -95,7 +101,9 @@ export async function seznikNotes(awb) {
     console.error(`Seznik_Automation lookup failed (AWB ${key}):`, err.message);
     return { found: false, error: true }; // not cached: try again next time
   }
-  notesCache.set(key, { at: Date.now(), value });
+  // A "not found" is only kept for a moment: Zoho's search can miss a record for a short while after
+  // it is created, and the notes must show up as soon as it can find it.
+  notesCache.set(key, { at: Date.now(), value, ttl: value.found ? 5 * 60_000 : 15_000 });
   return value;
 }
 

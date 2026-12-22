@@ -39,7 +39,10 @@ export const config = {
       module: env.ZOHO_CRM_MODULE || '',
       fields: {
         awb: env.ZOHO_CRM_FIELD_AWB || '',
-        customerName: env.ZOHO_CRM_FIELD_CUSTOMER_NAME || '',
+        // A lookup to Seznik_Automation (can only link to a record there, not hold typed text).
+        customerName: env.ZOHO_CRM_FIELD_CUSTOMER_NAME || 'Customer_Name',
+        // Text field for the name of a customer typed into the app (not in Seznik_Automation).
+        customerNameManual: env.ZOHO_CRM_FIELD_CUSTOMER_NAME_MANUAL || 'Customer_Name_Manually',
         customerPhone: env.ZOHO_CRM_FIELD_CUSTOMER_PHONE || '',
         productName: env.ZOHO_CRM_FIELD_PRODUCT_NAME || '',
         serialNumber: env.ZOHO_CRM_FIELD_SERIAL_NUMBER || 'Serial_Number',

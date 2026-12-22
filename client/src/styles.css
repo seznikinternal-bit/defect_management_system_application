@@ -825,3 +825,6 @@ a.badge:hover { filter: brightness(.95); text-decoration: underline; }
 .camera-off-actions { margin-top: 0.8rem; }
 .camera-off-actions .btn { width: 100%; justify-content: center; }
 .camera-off-close { text-align: center; margin-top: 0.4rem; }
+
+/* The serial-number row sits under the details list: same spacing as between its rows */
+.details + .details { margin-top: 0.45rem; }

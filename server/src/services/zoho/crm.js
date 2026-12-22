@@ -34,8 +34,9 @@ export async function findByAwb(awb) {
   if (!record) return null;
   return {
     crmRecordId: record.id,
-    // Records made by this app have no Customer Name link; their customer name is in Name.
-    customerName: readField(record, fields.customerName) || readField(record, 'Name'),
+    // The linked Seznik customer first, then the name typed into this app. Records made before
+    // that field existed kept the name in Name (the module's main field).
+    customerName: readField(record, fields.customerName) || readField(record, fields.customerNameManual) || readField(record, 'Name'),
     customerPhone: readField(record, fields.customerPhone),
     productName: readField(record, fields.productName),
     serialNumber: readField(record, fields.serialNumber),
@@ -92,8 +93,9 @@ export async function findSeznikByAwb(awb) {
 }
 
 // Creates a new record in the CRM module for a customer that isn't there yet.
-// Saved: Name (the module's required field = customer name), AWB, DT number, serial number and
-// the Product (a lookup to the CRM Products module, matched by name).
+// Saved: Name (the module's required main field = the product name), the customer name (linked to
+// Seznik_Automation when the AWB is there, else Customer_Name_Manually), AWB, DT number, serial
+// number and the Product (a lookup to the CRM Products module, matched by name).
 // Returns the same details as findByAwb. Throws a 409 if the AWB is already in the CRM.
 export async function createCustomer({ awb, customerName, customerPhone, serialNumber, productName, reportedIssue, issueCategory, issueSubCategory, resolutionMethod }) {
   assertCrmConfigured();
@@ -117,7 +119,14 @@ export async function createCustomer({ awb, customerName, customerPhone, serialN
     throw e;
   }
 
-  const record = { Name: customerName, [fields.awb]: awb, [fields.productName]: { id: product.id } };
+  // Name is the module's required main field (labelled "Testing Product Name"): it gets the product.
+  const record = { Name: product.Product_Name || String(productName), [fields.awb]: awb, [fields.productName]: { id: product.id } };
+  // The customer's name: linked to the Seznik_Automation record when the AWB is there (a link only,
+  // nothing is written to Seznik); otherwise the typed name goes in the text field.
+  let seznik = null;
+  try { seznik = await findSeznikByAwb(awb); } catch (err) { console.error(`Seznik_Automation lookup failed (AWB ${awb}):`, err.message); }
+  if (seznik?.crmRecordId && fields.customerName) record[fields.customerName] = { id: seznik.crmRecordId };
+  else record[fields.customerNameManual] = customerName;
   if (customerPhone) record[fields.customerPhone] = customerPhone;
   if (serialNumber) record[fields.serialNumber] = serialNumber;
   // What the customer reported (all optional, saved only when filled in).
